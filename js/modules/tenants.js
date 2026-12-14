@@ -3,7 +3,7 @@ import * as db from '../core/db.js';
 import * as M from '../core/model.js';
 import * as auth from '../core/auth.js';
 import * as api from '../core/api.js';
-import { isServerMode } from '../core/config.js';
+import { isServerMode, SITE } from '../core/config.js';
 import { $, esc, fmt0, thDate, toast, openModal, closeModal, confirmBox, uid, periodLabel } from '../core/ui.js';
 import { readIdDocument, occ, occName } from '../core/idcard.js';
 import { printRefundDoc, nextRefundNo } from '../core/docs.js';
@@ -79,7 +79,7 @@ export function openTenantForm(t, done) {
       </div>
       <div class="err full" id="terr"></div>
     </form>
-    <div class="form-acts">${!isNew && auth.can('data.delete') ? '<button class="btn danger" id="tdel" style="margin-right:auto">ลบข้อมูลผู้เช่า</button>' : ''}
+    <div class="form-acts">${!isNew && auth.can('tenant.delete') ? '<button class="btn danger" id="tdel" style="margin-right:auto">ลบข้อมูลผู้เช่า</button>' : ''}
       <button class="btn" id="tx">ยกเลิก</button><button class="btn pri" id="tsave">บันทึก</button></div>`, { wide: true });
 
   const stopCam = () => {
@@ -244,10 +244,7 @@ export function openTenantForm(t, done) {
     const miss = M.missingInfo(rec);
     stopCam(); closeModal();
     toast((isNew ? `บันทึกผู้เช่าห้อง ${rec.room} แล้ว` : 'บันทึกการแก้ไขแล้ว') + (miss.length ? ` — ⚠️ ยังขาด: ${miss.join(', ')}` : ''), miss.length ? 5000 : 2500); done?.();  };
-  $('#tdel')?.addEventListener('click', async () => {
-    if (!await confirmBox(`ลบข้อมูลผู้เช่า ${t.name} ห้อง ${t.room}? (ใช้กรณีบันทึกผิด ถ้าย้ายออกให้ใช้ "ย้ายออก")`, 'ลบ')) return;
-    await db.remove('tenants', t.id); toast('ลบข้อมูลแล้ว'); done?.();
-  });
+  $('#tdel')?.addEventListener('click', () => deleteTenant(t, done));
 }
 
 // ย้ายออก: จดมิเตอร์น้ำ-ไฟตอนออก + รายการหักค่าเสียหาย → ยอดคืนเงินประกัน → พิมพ์เอกสารคืนเงิน
@@ -378,7 +375,8 @@ export function openTenantHistory(t, done) {
     </tbody></table></div>
     <div class="form-acts"><button class="btn" id="hcontract">📝 สัญญาเช่า</button>${t.moveOutDoc ? '<button class="btn" id="hrefund">🖨️ เอกสารคืนเงิน</button>' : ''}
       ${!t.active && !M.tenantOf(t.room) && M.pastTenantsOf(t.room)[0]?.id === t.id ? '<button class="btn" id="hcancel">↩ ยกเลิกการย้ายออก</button>' : ''}
-      <button class="btn" id="hx">ปิด</button><button class="btn pri" id="hedit">แก้ไขข้อมูล</button></div>`, { wide: true });
+      ${auth.can('tenant.delete') ? '<button class="btn danger" id="hdel" style="margin-right:auto">🗑 ลบผู้เช่า (บันทึกผิด)</button>' : ''}<button class="btn" id="hx">ปิด</button><button class="btn pri" id="hedit">แก้ไขข้อมูล</button></div>`, { wide: true });
+  box.querySelector('#hdel')?.addEventListener('click', () => deleteTenant(t, done));
   box.querySelector('#hx').onclick = closeModal;
   box.querySelector('#hedit').onclick = () => openTenantForm(t, done);
   box.querySelector('#hrefund')?.addEventListener('click', () => printRefund(t));
@@ -433,3 +431,14 @@ document.addEventListener('click', e => {
   e.preventDefault(); const src = a.querySelector('img').src;
   const w = window.open(); if (w) w.document.write(`<title>บัตรประชาชน</title><img src="${src}" style="max-width:100%">`);
 });
+
+// ลบผู้เช่าที่บันทึกผิด (Administrator เท่านั้น) — ผู้เช่าที่ออกจริงให้ใช้ "ย้ายออก" เพื่อเก็บประวัติและคืนเงินประกัน
+// ลบบิลร่างของผู้เช่ารายนี้ด้วย · บิลที่ออกแล้ว/รับชำระแล้วไม่ลบให้อัตโนมัติ
+async function deleteTenant(t, done) {
+  if (!auth.can('tenant.delete')) return toast('เฉพาะ Administrator');
+  const U = SITE.unit || 'ห้อง', mine = db.all('bills').filter(b => b.tenantId === t.id);
+  const drafts = mine.filter(b => b.status === 'draft'), issued = mine.length - drafts.length;
+  if (!await confirmBox(`ลบข้อมูลผู้เช่า ${t.name} ${U} ${t.room}? ใช้กรณีบันทึกผิดเท่านั้น ถ้าผู้เช่าออกจริงให้ใช้ "ย้ายออก"${drafts.length ? ` · บิลร่าง ${drafts.length} ใบของผู้เช่ารายนี้จะถูกลบด้วย` : ''}${issued ? ` · ⚠️ มีบิลที่ออกแล้ว ${issued} ใบ จะไม่ถูกลบ ให้ลบเองที่เมนูออกบิล` : ''}`, 'ลบผู้เช่า')) return;
+  for (const b of drafts) await db.remove('bills', b.id);
+  await db.remove('tenants', t.id); closeModal(); toast(`ลบผู้เช่า ${U} ${t.room} แล้ว — ${U}นี้กลับเป็นว่าง`); done?.();
+}

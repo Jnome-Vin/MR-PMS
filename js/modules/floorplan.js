@@ -310,12 +310,17 @@ export default {
     fitLabels(el);
     // ผังรวมทั้งโครงการ: คลิกตรงไหนของรูป = เข้าไปดูเฟสนั้น (หาเฟสจากกรอบหน่วยเช่าที่ใกล้จุดคลิกที่สุด)
     const fp = el.querySelector('#fp');
+    // ทุกผัง: ย่อให้ทั้งผังพอดีความสูงหน้าจอ (ไม่ต้องเลื่อน) และจัดกลาง · ผังที่เตี้ยกว่าจอ (เช่น สามวา) เลื่อนลงมาอยู่กลางพื้นที่ · #view ถูกขยายด้วย --ui-zoom จึงหารออก
+    if (fp && floorCfg(floor)?.image) {
+      const z = Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-zoom')) || 1;
+      const avail = (window.innerHeight - fp.getBoundingClientRect().top - 20) / z, ratio = floorCfg(floor)?.ratio || 1.6;
+      if (avail > 200) {
+        fp.style.maxWidth = Math.round(avail * ratio) + 'px'; fp.style.margin = '0 auto';
+        const h = fp.getBoundingClientRect().height / z; if (avail - h > 40) fp.style.marginTop = Math.round(Math.min((avail - h) / 2, 160)) + 'px';
+      }
+    }
     if (floor === 0 && fp) {
       fp.classList.add('fp-all'); fp.title = 'คลิกที่ผังเพื่อเข้าไปดูเฟสนั้น';
-      // ย่อให้ทั้งผังพอดีความสูงหน้าจอ (ไม่ต้องเลื่อน) · #view ถูกขยายด้วย --ui-zoom จึงหารออก
-      const z = Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-zoom')) || 1;
-      const avail = window.innerHeight - fp.getBoundingClientRect().top - 20;
-      if (avail > 200) { fp.style.maxWidth = Math.round(avail / z * (floorCfg(0)?.ratio || 1.6)) + 'px'; fp.style.margin = '0 auto'; }
       const boxes = floorCfg(0)?.boxes || {};
       fp.addEventListener('click', e => {
         e.stopPropagation(); e.preventDefault();

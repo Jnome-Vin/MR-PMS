@@ -17,6 +17,7 @@ const PERMS = {
   'audit.view':     ['admin'],                       // ดูประวัติการใช้งาน
   'settings.view':  ['admin', 'manager'],            // เห็นเมนูตั้งค่า
   'data.delete':    ['admin', 'manager'],            // ลบข้อมูล
+  'tenant.delete':  ['admin'],                       // ลบผู้เช่าที่บันทึกผิด (ไม่ใช่ย้ายออก)
 };
 let session = null;
 export const current = () => session;

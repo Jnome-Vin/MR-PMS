@@ -408,3 +408,10 @@ body:not(:has(#view)) .zoomer,body.locked .zoomer{display:none}
 @container (max-height:42px){.fp.has-img .fp-room .no{line-height:1}}
 .fp.has-img .fp-room.tight{padding:1px}
 .fp.has-img .fp-room.tight .no{line-height:1}
+
+/* MR: ป้ายชื่อคลังบนผังแบบพื้นทึบ อ่านง่ายบนภาพถ่ายดาวเทียม */
+.fp.has-img .fp-room>div:first-child{display:inline-flex;flex-direction:column;align-items:center;max-width:96%;background:rgba(255,255,255,.94);border:1px solid rgba(15,42,74,.25);border-radius:10px;padding:4px 12px 5px;box-shadow:0 2px 6px rgba(0,0,0,.28)}
+.fp.has-img .fp-room .no{color:#0b2a4a;text-shadow:none;font-size:calc(var(--fp-no,16px) * 1.1)}
+.fp.has-img .fp-room .nm{color:#1f3b57;text-shadow:none;font-weight:600}
+.fp.has-img .fp-room .ic span{background:rgba(255,255,255,.94);border-radius:999px;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.fp.fp-all .fp-note{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.55);color:#fff;font-size:clamp(9px,.8vw,13px);white-space:nowrap;line-height:1}

@@ -434,7 +434,7 @@ document.addEventListener('click', e => {
 
 // ลบผู้เช่าที่บันทึกผิด (Administrator เท่านั้น) — ผู้เช่าที่ออกจริงให้ใช้ "ย้ายออก" เพื่อเก็บประวัติและคืนเงินประกัน
 // ลบบิลร่างของผู้เช่ารายนี้ด้วย · บิลที่ออกแล้ว/รับชำระแล้วไม่ลบให้อัตโนมัติ
-async function deleteTenant(t, done) {
+export async function deleteTenant(t, done) {
   if (!auth.can('tenant.delete')) return toast('เฉพาะ Administrator');
   const U = SITE.unit || 'ห้อง', mine = db.all('bills').filter(b => b.tenantId === t.id);
   const drafts = mine.filter(b => b.status === 'draft'), issued = mine.length - drafts.length;

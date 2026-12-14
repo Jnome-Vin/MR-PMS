@@ -10,7 +10,7 @@ import { UNIT, FLOOR, feature, SITE } from '../core/config.js';
 import { esc, fmt0, thDate, periodLabel, toast, confirmBox, openModal, closeModal } from '../core/ui.js';
 // โครงการประเภทคลัง: คลิกห้องว่าง = ทำสัญญาใหม่ทันที · คลิกห้องที่มีผู้เช่า = ป๊อปอัปรายละเอียดกลางจอ (ไม่มีแผงด้านขวา)
 const WH = SITE.kind === 'warehouse';
-import { openTenantForm, moveOut, photoThumb, openTenantHistory, cancelMoveOut, printRefund, compress, fileToDataUrl } from './tenants.js';
+import { openTenantForm, deleteTenant, moveOut, photoThumb, openTenantHistory, cancelMoveOut, printRefund, compress, fileToDataUrl } from './tenants.js';
 import { openPayment, openPaymentDetail, hasSlipIssue } from './billing.js';
 import { occ } from '../core/idcard.js';
 
@@ -60,7 +60,7 @@ function detail(id) {
     <div class="scroll" style="max-height:220px;margin-top:6px"><table class="tbl">${M.stays(id).map(p =>
     `<tr class="click" data-past="${p.id}"><td style="white-space:normal">${esc(p.name)}${p.active ? ' <span class="pill ok">ปัจจุบัน</span>' : ''}</td>
       <td class="note" style="white-space:normal">${thDate(p.since)} – ${p.active ? 'ปัจจุบัน' : thDate(p.moveOut)}<br>${M.stayText(p.since, p.active ? null : p.moveOut)}</td></tr>`).join('')}</table></div></details>` : ''}
-  <div class="acts">${t ? (WH ? `<button class="btn pri" data-a="contract">✏️ แก้ไข / 🖨️ พิมพ์สัญญา</button><button class="btn" data-a="bill">🧾 ออกบิล / จดมิเตอร์</button><button class="btn" data-a="edit">ข้อมูลผู้เช่าอื่น ๆ</button><button class="btn" data-a="out">ย้ายออก</button>`
+  <div class="acts">${t ? (WH ? `<button class="btn pri" data-a="contract">✏️ แก้ไข / 🖨️ พิมพ์สัญญา</button><button class="btn" data-a="bill">🧾 ออกบิล / จดมิเตอร์</button><button class="btn" data-a="edit">ข้อมูลผู้เช่าอื่น ๆ</button><button class="btn" data-a="out">ย้ายออก</button>${auth.can('tenant.delete') ? '<button class="btn danger" data-a="del">🗑 ลบผู้เช่า (บันทึกผิด)</button>' : ''}`
       : `<button class="btn pri" data-a="bill">บิลของห้องนี้</button><button class="btn" data-a="edit">แก้ไขผู้เช่า</button><button class="btn" data-a="contract">📝 สัญญาเช่า</button><button class="btn" data-a="out">ย้ายออก</button>`)
     : `<button class="btn pri" data-a="in">+ ผู้เช่าเข้าใหม่</button>${r.kind !== 'room' ? '<button class="btn" data-a="bill">บิล/มิเตอร์</button>' : ''}${M.pastTenantsOf(id)[0] ? `<button class="btn" data-a="undo" title="ใช้เมื่อกดย้ายออกผิด">↩ ยกเลิกการย้ายออก (${esc(M.pastTenantsOf(id)[0].name)})</button>` : ''}${M.pastTenantsOf(id)[0]?.moveOutDoc ? '<button class="btn" data-a="refund">🖨️ เอกสารคืนเงิน</button>' : ''}`}</div>`;
 }
@@ -366,6 +366,7 @@ function wire(root, id, re, nav, inModal = false) {
   act('fill')?.addEventListener('click', e => { e.preventDefault(); then(() => openTenantForm(t, re))(); });
   act('in')?.addEventListener('click', then(() => import('./contract.js').then(m => m.openContract({ room: id }, re))));
   act('out')?.addEventListener('click', then(() => moveOut(t, re)));
+  act('del')?.addEventListener('click', then(() => deleteTenant(t, re)));
   act('contract')?.addEventListener('click', then(() => import('./contract.js').then(m => m.openContract(t, re))));
   act('lastbill')?.addEventListener('click', then(() => {
     const lb = db.all('bills').filter(b => b.room === id).sort((a, b) => b.period.localeCompare(a.period))[0];

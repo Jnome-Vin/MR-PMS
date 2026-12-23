@@ -86,8 +86,8 @@ export default {
     <div class="grid2">
       <div class="card"><b>อัตราค่าบริการ</b>
         <form class="form" style="margin-top:12px">
-          <label>จดมิเตอร์น้ำ/ไฟ</label><label style="color:inherit"><input type="checkbox" id="meteron" ${rt.meterOn !== false ? 'checked' : ''} style="width:auto"> จดมิเตอร์และเก็บค่าน้ำค่าไฟในบิล</label>
-          <p class="note full" style="margin:0">ไม่ติ๊ก = ผู้เช่าชำระค่าน้ำค่าไฟกับการไฟฟ้า/ประปาเอง บิลมีเฉพาะค่าเช่าและรายการอื่น (เปิดภายหลังได้ มีผลกับบิลเดือนที่ยังไม่ได้สร้าง)</p>
+          <label>จดมิเตอร์น้ำ/ไฟ (ค่าเริ่มต้น)</label><label style="color:inherit"><input type="checkbox" id="meteron" ${rt.meterOn !== false ? 'checked' : ''} style="width:auto"> จดมิเตอร์ผู้เช่าทุกรายที่ยังไม่ได้เลือกเอง</label>
+          <p class="note full" style="margin:0">จดมิเตอร์เฉพาะบางราย: ไม่ต้องติ๊กที่นี่ ให้ติ๊กที่ ผู้เช่า > แก้ไขข้อมูล ของรายนั้น · ค่าน้ำ-ค่าไฟออกบิลแยกใบจากค่าเช่า · ติ๊กที่นี่มีผลกับข้อ 8 ของสัญญาเช่าทุกฉบับด้วย</p>
           <label>ค่าน้ำ (บาท/หน่วย)</label><input id="water" type="number" step="0.5" value="${rt.water}">
           <label>ค่าไฟ (บาท/หน่วย)</label><input id="elec" type="number" step="0.5" value="${rt.elec}">
           <label>ค่าที่จอดมาตรฐาน</label><input id="pfee" type="number" step="50" value="${rt.parkingFee}">

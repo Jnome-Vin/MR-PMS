@@ -20,6 +20,8 @@ export const WH_DOCS = [
   ['poa', 'หนังสือมอบอำนาจ', C => !C.legacy && !!C.proxy],
   ['proxyId', 'สำเนาบัตรประชาชนผู้รับมอบอำนาจ', C => !C.legacy && !!C.proxy],
 ];
+// อัตราน้ำ/ไฟ: สัญญากำหนดเฉพาะเมื่อเปิดจดมิเตอร์ทั้งโครงการ (ข้อ 8) — ไม่เช่นนั้นคงอัตราที่ตั้งในหน้าผู้เช่า ไม่ให้การบันทึกสัญญาทับ
+const rateOf = (C, rec) => M.meterOn() ? { wRate: C.wRate === '' ? null : Number(C.wRate), eRate: C.eRate === '' ? null : Number(C.eRate) } : { wRate: rec.wRate ?? null, eRate: rec.eRate ?? null };
 // หนังสือรับรองออกเกิน 6 เดือนก่อนวันทำสัญญา?
 export const certTooOld = C => { if (!C.certDate) return false; const d = new Date(C.date || Date.now()); d.setMonth(d.getMonth() - 6); return new Date(C.certDate) < d; };
 
@@ -393,7 +395,7 @@ export async function openContract(tIn = {}, done) {
     Object.assign(rec, { name: C.tenantName.trim(), idNo: String(C.tenantId).trim(), phone: String(C.phone).trim(), faceCode: String(C.faceCode || '').trim(), lang: C.lang,
       occupants: outOcc, rent: Number(C.rent) || 0, deposit: Number(C.deposit) || 0, fridge: Number(C.fridgeFee) || 0,
       birthDate: C.birthDate || '', address: String(C.address || '').trim(),
-      wRate: C.wRate === '' ? null : Number(C.wRate), eRate: C.eRate === '' ? null : Number(C.eRate),
+      ...rateOf(C, rec),
       contract: { ...C, savedAt: new Date().toISOString() } });
     if (isNew) {
       // ผู้เช่าเข้าใหม่: วันเข้าพัก = วันเข้าพักในสัญญา · ค่าที่จอดรายเดือนจากรายการ "ค่าที่จอด…" ในค่าเช่าอื่นๆ
@@ -673,7 +675,7 @@ async function openContractWH(tIn = {}, done) {
     Object.assign(rec, { name: C.tenantName.trim(), phone: String(C.phone).trim(), address: String(C.tenantAddress || '').trim(),
       taxId: C.tenantType !== 'person' ? String(C.tenantTaxId).trim() : '', idNo: C.tenantType === 'person' ? String(C.tenantTaxId).trim() : (rec.idNo || ''),
       signer: String(C.tenantSigner || '').trim(), rent: Number(C.rent) || 0, deposit: K.total(C),
-      wRate: C.wRate === '' ? null : Number(C.wRate), eRate: C.eRate === '' ? null : Number(C.eRate),
+      ...rateOf(C, rec), ...(M.meterOn() && !!C.selfElec !== wasSelf ? { utilE: !C.selfElec } : {}),
       // มิเตอร์และไฟฟ้า: ใช้ตอนออกบิล (core/model.js meterSetup)
       selfElec: !!C.selfElec, meters: { w: K.meterList(C, 'w').map(m => m.name), e: K.meterList(C, 'e').map(m => m.name) },
       company: C.tenantType !== 'person' ? C.tenantName.trim() : '',

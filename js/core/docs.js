@@ -76,7 +76,7 @@ export async function docHtml(b, { type = 'invoice', lang = M.langOf(b), payment
   <table class="lay"><tr>
     <td>${logo ? `<img class="logo" src="${logo}" alt="">` : `<div class="brand">${esc(p.nameEn || p.name)}</div>`}
       ${p.address || p.phone || p.taxId ? `<div style="font-size:12px">${esc(p.address || '')}${p.phone ? ' โทร ' + esc(p.phone) : ''}${p.taxId ? '<br>เลขประจำตัวผู้เสียภาษี ' + esc(p.taxId) : ''}</div>` : ''}</td>
-    <td style="width:250px;padding-top:12px"><div class="title">${type === 'receipt' ? t.receipt : t.invoice}</div><div class="no">NO. ${esc(no)}</div></td>
+    <td style="width:250px;padding-top:12px"><div class="title">${type === 'receipt' ? t.receipt : t.invoice}${M.kindName(b) ? `<br>${M.kindName(b, lang === 'en')}` : ''}</div><div class="no">NO. ${esc(no)}</div></td>
   </tr></table>
   <div class="rule"></div>
   <table class="info">

@@ -85,7 +85,7 @@ export async function run() {
       let pdf = '';
       try { pdf = await docs.docPdf(b, { lang }); } catch (e) { console.warn('สร้าง PDF ในเครื่องไม่ได้ ใช้ PDF จาก server แทน', e); }
       const r = await api.call('sendBill', { billId: b.id, html: await docs.docPage(b, { lang }), pdf, lang,
-        card: { title: M.property()[lang === 'en' ? 'nameEn' : 'name'] || M.property().name, room: b.room, period: b.period, invoiceNo: b.invoiceNo,
+        card: { title: [M.property()[lang === 'en' ? 'nameEn' : 'name'] || M.property().name, M.kindName(b, lang === 'en')].filter(Boolean).join(' · '), room: b.room, period: b.period, invoiceNo: b.invoiceNo,
           lines: M.billLines(b, lang).map(l => ({ label: [l.label, l.sub].filter(Boolean).join(' '), amount: l.amount })), total: c.total, balance: c.balance, dueDate: b.dueDate } });
       if (b) await db.put('bills', { ...b, lineStatus: r.sent ? 'sent' : 'no-link', lineSentAt: r.sent ? new Date().toISOString() : '', pdfUrl: r.pdfUrl || b.pdfUrl || '' });
       await db.unqueue(e.seq);

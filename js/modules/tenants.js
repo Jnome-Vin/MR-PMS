@@ -52,10 +52,11 @@ export function openTenantForm(t, done) {
       <div class="full" id="t-occs"></div>
       <label>วันที่เข้าพัก</label><input id="t-since" type="date" value="${esc(t.since)}">
       <label>ค่าเช่า/เดือน</label><input id="t-rent" type="number" min="0" step="100" value="${t.rent ?? roomRent(t.room)}">
-      <div class="full rate-box" ${M.meterOn() ? '' : 'hidden'}><b>💧⚡ อัตราค่าน้ำ-ค่าไฟ ของห้อง/สัญญานี้</b>
-        <div class="rate-row"><label for="t-wrate">💧 ค่าน้ำประปา</label><input id="t-wrate" type="number" min="0" step="0.5" value="${defRates(t).water}"><span>บาท/หน่วย</span><span class="note" id="t-wdef"></span></div>
-        <div class="rate-row"><label for="t-erate">⚡ ค่าไฟฟ้า</label><input id="t-erate" type="number" min="0" step="0.5" value="${defRates(t).elec}"><span>บาท/หน่วย</span><span class="note" id="t-edef"></span></div>
-        <div class="note">ไม่ได้ใช้เลยหรือใช้น้อยกว่าขั้นต่ำ คิดขั้นต่ำ ${M.minUnits('w')} หน่วย × อัตรานี้</div></div>
+      <div class="full rate-box"><b>💧⚡ มิเตอร์น้ำ-ไฟ ของผู้เช่ารายนี้</b>
+        <div class="note">ติ๊ก = จดมิเตอร์และออกบิลค่าน้ำ-ค่าไฟแยกใบจากค่าเช่า · ไม่ติ๊ก = ผู้เช่าชำระกับการประปา/การไฟฟ้าเอง</div>
+        <div class="rate-row"><label for="t-mw" style="width:190px"><input type="checkbox" id="t-mw" ${M.tenantMeter(t).w ? 'checked' : ''} style="width:auto!important"> 💧 จดมิเตอร์น้ำประปา</label><input id="t-wrate" type="number" min="0" step="0.5" value="${defRates(t).water}"><span>บาท/หน่วย</span><span class="note" id="t-wdef"></span></div>
+        <div class="rate-row"><label for="t-me" style="width:190px"><input type="checkbox" id="t-me" ${M.tenantMeter(t).e ? 'checked' : ''} style="width:auto!important"> ⚡ จดมิเตอร์ไฟฟ้า</label><input id="t-erate" type="number" min="0" step="0.5" value="${defRates(t).elec}"><span>บาท/หน่วย</span><span class="note" id="t-edef"></span></div>
+        ${M.rates().minOn ? `<div class="note">ใช้น้อยกว่าขั้นต่ำ คิดขั้นต่ำ น้ำ ${M.minUnits('w')} หน่วย ไฟ ${M.minUnits('e')} หน่วย × อัตรานี้</div>` : ''}</div>
       <label>เงินประกัน</label><input id="t-dep" type="number" min="0" step="100" value="${Number(t.deposit) || 0}">
       <label>ค่าเช่าล่วงหน้า</label><input id="t-adv" type="number" min="0" step="100" value="${Number(t.rentAdvance) || 0}">
       <label>ค่าเช่าตู้เย็น/เดือน</label><input id="t-fridge" type="number" min="0" step="50" value="${Number(t.fridge) || 0}">
@@ -196,6 +197,9 @@ export function openTenantForm(t, done) {
     if (!rateTouched.e) $('#t-erate').value = d.elec;
     $('#t-wdef').textContent = `ดีฟอล์ต ฿${d.water}`; $('#t-edef').textContent = `ดีฟอล์ต ฿${d.elec}`;
   };
+  // ช่องอัตราใช้ได้เมื่อติ๊กจดมิเตอร์
+  const meterUi = () => { $('#t-wrate').disabled = !$('#t-mw').checked; $('#t-erate').disabled = !$('#t-me').checked; };
+  $('#t-mw').onchange = $('#t-me').onchange = meterUi; meterUi();
   $('#t-wrate').oninput = () => { rateTouched.w = true; };
   $('#t-erate').oninput = () => { rateTouched.e = true; };
   $('#t-room').addEventListener('change', showDefRates);
@@ -216,7 +220,7 @@ export function openTenantForm(t, done) {
     if (occCount > maxOcc) return $('#terr').textContent = `ผู้พักร่วมได้ไม่เกิน ${maxOcc} คนต่อห้อง (ตอนนี้ ${occCount} คน)`;
     const rec = { ...t, id: t.id || uid('t-'), room: v('t-room'), name: v('t-name'), phone: v('t-phone'), address: v('t-addr'), idNo: v('t-idno'), birthDate: v('t-birth'),
       occupants: [], since: v('t-since'), rent: Number(v('t-rent')) || 0,
-      wRate: v('t-wrate') === '' ? null : Number(v('t-wrate')), eRate: v('t-erate') === '' ? null : Number(v('t-erate')),
+      wRate: v('t-wrate') === '' ? null : Number(v('t-wrate')), eRate: v('t-erate') === '' ? null : Number(v('t-erate')), utilW: $('#t-mw').checked, utilE: $('#t-me').checked,
       deposit: Number(v('t-dep')) || 0, rentAdvance: Number(v('t-adv')) || 0, lang: v('t-lang'),
       fridge: Number(v('t-fridge')) || 0, parkingFee: Number(v('t-park')) || 0, note: v('t-note'), active: true };
     if (photo) {
@@ -239,7 +243,7 @@ export function openTenantForm(t, done) {
     await saveSlots(rec.room);
     // บิลร่างที่ยังไม่ออกของผู้เช่านี้ → ใช้อัตราน้ำ/ไฟตามสัญญาใหม่
     const nr = M.roomRates(db.get('rooms', rec.room), rec);
-    for (const b of db.all('bills').filter(b => b.room === rec.room && b.status === 'draft' && (!b.tenantId || b.tenantId === rec.id)))
+    for (const b of db.all('bills').filter(b => b.room === rec.room && b.status === 'draft' && !b.noMeter && (!b.tenantId || b.tenantId === rec.id)))
       if (b.wRate !== nr.water || b.eRate !== nr.elec) await db.put('bills', { ...b, wRate: nr.water, eRate: nr.elec });
     const miss = M.missingInfo(rec);
     stopCam(); closeModal();
@@ -250,17 +254,18 @@ export function openTenantForm(t, done) {
 // ย้ายออก: จดมิเตอร์น้ำ-ไฟตอนออก + รายการหักค่าเสียหาย → ยอดคืนเงินประกัน → พิมพ์เอกสารคืนเงิน
 // เลขมิเตอร์ตอนออกจะเป็นเลขเริ่มต้นของผู้เช่าคนถัดไป (model.prevMeters)
 export async function moveOut(t, done) {
-  const room = db.get('rooms', t.room), rt = M.roomRates(room, t), last = M.readings(t.room)[0] || {};
+  const room = db.get('rooms', t.room), rt = M.roomRates(room, t), pm = M.prevMeters(t.room, '9999-12'), last = { ...M.readings(t.room)[0], w: pm.w, e: pm.e }, mt = M.tenantMeter(t);   // mt = จดมิเตอร์ชนิดใดบ้าง
   let items = [{ name: '', amount: '' }];
   const box = openModal(`<h3>ย้ายออก — ห้อง ${t.room}</h3><p style="margin-top:-8px">${esc(t.name)}</p>
     <form class="form" onsubmit="return false">
       <label>วันที่ย้ายออก</label><input id="mo-date" type="date" value="${new Date().toISOString().slice(0, 10)}">
     </form>
-    <table class="tbl" style="margin:12px 0"><thead><tr><th>มิเตอร์</th><th class="n">เลขเดิม</th><th class="n">เลขตอนออก</th><th class="n">หน่วย</th><th class="n">ราคา/หน่วย</th><th class="n">เงิน</th></tr></thead><tbody>
-      <tr><td>น้ำประปา</td><td class="n"><input id="mo-wp" type="number" value="${last.w ?? ''}"></td><td class="n"><input id="mo-wc" type="number" placeholder="เลขใหม่"></td><td class="n" id="mo-wu">-</td><td class="n">${rt.water}</td><td class="n" id="mo-wa">-</td></tr>
-      <tr><td>ไฟฟ้า</td><td class="n"><input id="mo-ep" type="number" value="${last.e ?? ''}"></td><td class="n"><input id="mo-ec" type="number" placeholder="เลขใหม่"></td><td class="n" id="mo-eu">-</td><td class="n">${rt.elec}</td><td class="n" id="mo-ea">-</td></tr>
+    ${mt.w || mt.e ? '' : '<p class="note">ผู้เช่ารายนี้ไม่จดมิเตอร์ (ชำระค่าน้ำ/ไฟกับการประปา/การไฟฟ้าเอง)</p>'}
+    <table class="tbl" style="margin:12px 0" ${mt.w || mt.e ? '' : 'hidden'}><thead><tr><th>มิเตอร์</th><th class="n">เลขเดิม</th><th class="n">เลขตอนออก</th><th class="n">หน่วย</th><th class="n">ราคา/หน่วย</th><th class="n">เงิน</th></tr></thead><tbody>
+      <tr ${mt.w ? '' : 'hidden'}><td>น้ำประปา</td><td class="n"><input id="mo-wp" type="number" value="${last.w ?? ''}"></td><td class="n"><input id="mo-wc" type="number" placeholder="เลขใหม่"></td><td class="n" id="mo-wu">-</td><td class="n">${rt.water}</td><td class="n" id="mo-wa">-</td></tr>
+      <tr ${mt.e ? '' : 'hidden'}><td>ไฟฟ้า</td><td class="n"><input id="mo-ep" type="number" value="${last.e ?? ''}"></td><td class="n"><input id="mo-ec" type="number" placeholder="เลขใหม่"></td><td class="n" id="mo-eu">-</td><td class="n">${rt.elec}</td><td class="n" id="mo-ea">-</td></tr>
     </tbody></table>
-    <p class="note" style="margin-top:-6px">เลขเดิม = จดล่าสุด${last.date ? ' ' + thDate(last.date) : ''} (แก้ได้) · เลขตอนออกจะเป็นเลขเริ่มของผู้เช่าคนถัดไป</p>
+    <p class="note" style="margin-top:-6px" ${mt.w || mt.e ? '' : 'hidden'}>เลขเดิม = จดล่าสุด${last.date ? ' ' + thDate(last.date) : ''} (แก้ได้) · เลขตอนออกจะเป็นเลขเริ่มของผู้เช่าคนถัดไป</p>
     <div class="toolbar" style="justify-content:space-between"><b>เงินประกัน${M.depositUsed(t) ? ` <span class="note" style="font-weight:400">(฿${fmt0(t.deposit)} หักชำระบิลไปแล้ว ฿${fmt0(M.depositUsed(t))})</span>` : ''}</b><input class="input" id="mo-dep" type="number" value="${M.depositLeft(t)}" style="width:140px;text-align:right"></div>
     <b style="display:block;margin:12px 0 6px">รายการหัก</b>
     <div id="mo-items"></div>
@@ -320,7 +325,7 @@ export async function moveOut(t, done) {
 
   const save = async print => {
     const d = doc();
-    if (d.wCur == null || d.eCur == null) return box.querySelector('#mo-err').textContent = 'กรุณาจดเลขมิเตอร์น้ำและไฟตอนย้ายออก';
+    if ((mt.w && d.wCur == null) || (mt.e && d.eCur == null)) return box.querySelector('#mo-err').textContent = `กรุณาจดเลขมิเตอร์${[mt.w && 'น้ำ', mt.e && 'ไฟ'].filter(Boolean).join('และ')}ตอนย้ายออก`;
     if (d.refund >= 0 && how === 'transfer' && !d.acctNo) return box.querySelector('#mo-err').textContent = 'กรุณาใส่เลขที่บัญชีสำหรับโอนคืนเงิน';
     if (d.refund < 0) { delete d.bank; delete d.acctNo; delete d.acctName; d.refundMethod = ''; }
     d.no = nextRefundNo(d.date, db.all('tenants', { full: true }));   // เลขที่ใบคืนเงินประกัน RF6910-1
@@ -356,7 +361,7 @@ export async function cancelMoveOut(t, done) {
 
 // ข้อมูลผู้เช่า + ประวัติบิลทั้งหมดของคนนี้
 export function openTenantHistory(t, done) {
-  const bills = db.all('bills').filter(b => b.tenantId === t.id).sort((a, b) => b.period.localeCompare(a.period));
+  const bills = db.all('bills').filter(b => b.tenantId === t.id).sort((a, b) => b.period.localeCompare(a.period) || M.isUtil(a) - M.isUtil(b));
   const sum = bills.reduce((a, b) => a + M.calcBill(b).total, 0);
   const box = openModal(`<h3>${esc(t.name)} — ห้อง ${t.room}</h3>
     <div class="detail"><dl>
@@ -368,9 +373,9 @@ export function openTenantHistory(t, done) {
       <dt>ระยะเวลาเช่า</dt><dd>${M.stayText(t.since, t.active ? null : t.moveOut)}</dd>
       ${t.occupants?.length ? `<dt>ผู้พักร่วม</dt><dd>${t.occupants.map(o => { o = occ(o); return esc(o.name || '-') + (o.idNo ? ` (${esc(o.idNo)})` : ''); }).join(', ')}</dd>` : ''}
       <dt>เงินประกัน</dt><dd>฿${fmt0(t.deposit)}</dd>${t.note ? `<dt>หมายเหตุ</dt><dd class="note">${esc(t.note)}</dd>` : ''}</dl></div>
-    <b>ประวัติบิล ${bills.length} เดือน · รวม ฿${fmt0(sum)}</b>
+    <b>ประวัติบิล ${new Set(bills.map(b => b.period)).size} เดือน · รวม ฿${fmt0(sum)}</b>
     <div class="scroll" style="max-height:36vh;margin-top:6px"><table class="tbl"><thead><tr><th>เดือน</th><th>เลขที่</th><th class="n">ค่าเช่า</th><th class="n">น้ำ</th><th class="n">ไฟ</th><th class="n">รวม</th><th>สถานะ</th></tr></thead><tbody>
-    ${bills.map(b => { const c = M.calcBill(b), s = M.billState(b); return `<tr><td>${periodLabel(b.period, true)}</td><td>${esc(b.invoiceNo || '')}</td><td class="n">${fmt0(b.rent)}</td>
+    ${bills.map(b => { const c = M.calcBill(b), s = M.billState(b); return `<tr><td>${periodLabel(b.period, true)}${M.isUtil(b) ? ' <span class="note">น้ำ-ไฟ</span>' : ''}</td><td>${esc(b.invoiceNo || '')}</td><td class="n">${fmt0(b.rent)}</td>
       <td class="n">${fmt0(c.water)}</td><td class="n">${fmt0(c.elec)}</td><td class="n">${fmt0(c.total)}</td><td>${['paid', 'partial'].includes(s) ? `<button class="pill ${M.BILL_TXT[s][1]} pay-btn" data-pd="${b.id}" title="ดูรายละเอียดการโอน / แก้ไข">${M.BILL_TXT[s][0]} 🔍</button>` : `<span class="pill ${M.BILL_TXT[s][1]}">${M.BILL_TXT[s][0]}</span>`}</td></tr>`; }).join('') || '<tr><td colspan="7" class="note">ไม่มีบิลที่ผูกกับผู้เช่ารายนี้</td></tr>'}
     </tbody></table></div>
     <div class="form-acts"><button class="btn" id="hcontract">📝 สัญญาเช่า</button>${t.moveOutDoc ? '<button class="btn" id="hrefund">🖨️ เอกสารคืนเงิน</button>' : ''}

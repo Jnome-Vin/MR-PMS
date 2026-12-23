@@ -28,6 +28,16 @@ export async function printInFrame(bodyHtml, prepare) {
   // ต้องมองเห็นได้ (ไม่ใช้ display:none) ไม่อย่างนั้นบางเบราว์เซอร์พิมพ์ออกมาเป็นหน้าว่าง — วางไว้นอกจอแทน
   f.style.cssText = 'position:fixed;left:-12000px;top:0;width:1120px;height:1600px;border:0';
   document.body.appendChild(f);
+  const d = await fillFrame(f, bodyHtml, prepare);
+  hideForeign(d);
+  f.contentWindow.focus();
+  f.contentWindow.print();
+  setTimeout(() => f.remove(), 1500);   // เอากรอบออกหลังปิดหน้าต่างพิมพ์
+  return true;
+}
+
+// เติมเอกสารลงในกรอบแล้วรอสไตล์ ฟอนต์ รูป — ใช้ทั้งตอนพิมพ์และตอนดูตัวอย่างบนจอ
+export async function fillFrame(f, bodyHtml, prepare) {
   const d = f.contentDocument;
   d.open(); d.write(frameHtml(bodyHtml)); d.close();
   // รอสไตล์ ฟอนต์ และรูป (มีเวลาจำกัด กันค้าง)
@@ -35,9 +45,5 @@ export async function printInFrame(bodyHtml, prepare) {
   await Promise.race([d.fonts?.ready, wait(2500)]);
   await Promise.all([...d.images].map(i => i.complete ? null : Promise.race([new Promise(r => { i.onload = i.onerror = r; }), wait(3000)])));
   try { prepare?.(d); } catch (e) { console.warn(e); }
-  hideForeign(d);
-  f.contentWindow.focus();
-  f.contentWindow.print();
-  setTimeout(() => f.remove(), 1500);   // เอากรอบออกหลังปิดหน้าต่างพิมพ์
-  return true;
+  return d;
 }

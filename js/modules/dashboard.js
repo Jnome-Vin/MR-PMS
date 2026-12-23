@@ -27,12 +27,12 @@ export default {
     const noPhoto = tenants.filter(t => !t.idPhoto);
     const incomplete = tenants.filter(t => M.missingInfo(t).some(x => x !== 'รูปบัตร')).length;
     const slots = db.all('slots');
-    const cur = periodOf(), billed = M.billsOf(cur).filter(b => b.status !== 'draft').length;
+    const cur = periodOf(), billed = M.billsOf(cur).filter(b => b.status !== 'draft').length;   // จำนวนใบ (ค่าเช่า + น้ำ-ไฟ)
     const exp = M.expiringTenants();   // สัญญาเช่าคลังที่เหลือน้อยกว่า 3 เดือน (หรือเลยกำหนดแล้ว)
     const hasWH = SITE.kind === 'warehouse' || tenants.some(t => t.contract?.kind === 'wh');
 
     el.innerHTML = `
-    <div class="top"><h2>ภาพรวม · ${periodLabel(cur)}</h2><button class="btn pri" data-go="billing">${M.meterOn() ? 'จดมิเตอร์ / ออกบิล' : 'ออกบิลค่าเช่า'} →</button></div>
+    <div class="top"><h2>ภาพรวม · ${periodLabel(cur)}</h2><button class="btn pri" data-go="billing">${M.anyMeter() ? 'จดมิเตอร์ / ออกบิล' : 'ออกบิลค่าเช่า'} →</button></div>
     <div class="kpis">
       <button class="card kpi click" data-kpi="rooms"><div class="v">${occ.length}/${res.length}</div><div class="l">ห้องพักมีผู้เช่า · ว่าง ${res.length - occ.length} ห้อง ›</div></button>
       <button class="card kpi click" data-kpi="late"><div class="v" style="color:var(--bad)">${late.length}</div><div class="l">บิลเกินกำหนด ›</div></button>
@@ -57,11 +57,11 @@ export default {
       <div class="card"><b>บิลค้าง / รอชำระ</b>
         ${unpaid.length ? `<table class="tbl" style="margin-top:8px">${unpaid.sort((a, b) => a.room.localeCompare(b.room)).slice(0, 12).map(b => {
           const s = M.billState(b), t = M.tenantOf(b.room);
-          return `<tr><td><b>${b.room}</b></td><td>${esc(t?.name || b.tenantName || '')}</td><td>${periodLabel(b.period, true)}</td><td class="n">฿${fmt0(M.calcBill(b).balance)}</td><td><button class="pill ${M.BILL_TXT[s][1]} pay-btn" data-pay="${b.id}" title="กดเพื่อรับชำระเงิน">${M.BILL_TXT[s][0]} 💰</button></td></tr>`; }).join('')}</table>
+          return `<tr><td><b>${b.room}</b></td><td>${esc(t?.name || b.tenantName || '')}</td><td>${periodLabel(b.period, true)}${M.isUtil(b) ? ' <span class="note">น้ำ-ไฟ</span>' : ''}</td><td class="n">฿${fmt0(M.calcBill(b).balance)}</td><td><button class="pill ${M.BILL_TXT[s][1]} pay-btn" data-pay="${b.id}" title="กดเพื่อรับชำระเงิน">${M.BILL_TXT[s][0]} 💰</button></td></tr>`; }).join('')}</table>
           ${unpaid.length > 12 ? `<p class="note">และอีก ${unpaid.length - 12} รายการ</p>` : ''}` : '<p class="note">ไม่มีบิลค้าง 🎉</p>'}</div>
       <div class="card"><b>งานที่ต้องทำ</b>
         <ul style="margin:8px 0 0;padding-left:20px;line-height:2">
-          <li>บิล${periodLabel(cur)}: ออกแล้ว ${billed} ห้อง <a href="#" data-go="billing">${M.meterOn() ? 'ไปจดมิเตอร์' : 'ไปออกบิล'} →</a></li>
+          <li>บิล${periodLabel(cur)}: ออกแล้ว ${billed} ใบ <a href="#" data-go="billing">${M.anyMeter() ? 'ไปจดมิเตอร์' : 'ไปออกบิล'} →</a></li>
           ${noPhoto.length ? `<li>⚠️ ผู้เช่า <b>${noPhoto.length}</b> ราย ยังไม่มีรูปบัตรประชาชน <a href="#" data-go="tenants">แนบรูป →</a></li>` : ''}
           ${incomplete ? `<li>⚠️ ผู้เช่า <b>${incomplete}</b> ราย ข้อมูลไม่ครบ (เบอร์โทร / เลขบัตร / วันเกิด / ที่อยู่ / รูปบัตร) <a href="#" data-go="tenants">ดูรายชื่อ →</a></li>` : ''}
           ${slipBad.length ? `<li style="color:var(--bad)">⛔ สลิปไม่ตรงกับยอด/งวด <b>${slipBad.length}</b> รายการ: ${slipBad.map(b => `<a href="#" data-pdet="${b.id}">${b.room}</a>`).join(', ')}</li>` : ''}
@@ -112,7 +112,7 @@ function kpiDetail(kind, { unpaid, late }, nav, rerender) {
     body = list.length ? `<table class="tbl"><thead><tr><th>ห้อง</th><th>ผู้เช่า</th><th>งวด</th><th>ครบกำหนด</th><th class="n">ยอดบิล</th><th class="n">คงค้าง</th><th></th></tr></thead><tbody>${list.map(b => {
       const c = M.calcBill(b), s = M.billState(b), dd = b.dueDate || M.dueDate(b.period);
       const days = Math.floor((Date.now() - new Date(dd)) / 864e5);
-      return `<tr><td><b>${b.room}</b></td><td>${esc(M.tenantOf(b.room)?.name || b.tenantName || '')}</td><td>${periodLabel(b.period, true)}</td>
+      return `<tr><td><b>${b.room}</b></td><td>${esc(M.tenantOf(b.room)?.name || b.tenantName || '')}</td><td>${periodLabel(b.period, true)}${M.isUtil(b) ? ' <span class="note">น้ำ-ไฟ</span>' : ''}</td>
         <td>${thDate(dd)}${days > 0 ? ` <span class="note" style="color:var(--bad)">(${days} วัน)</span>` : ''}</td><td class="n">${fmt0(c.total)}</td><td class="n"><b>${fmt0(c.balance)}</b></td>
         <td><button class="pill ${M.BILL_TXT[s][1]} pay-btn" data-kpay="${b.id}">${M.BILL_TXT[s][0]} 💰</button></td></tr>`;
     }).join('')}</tbody><tfoot><tr><td colspan="5"><b>รวม ${list.length} บิล</b></td><td class="n"><b>${fmt0(sum(list, b => M.calcBill(b).balance))}</b></td><td></td></tr></tfoot></table>`

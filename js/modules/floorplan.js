@@ -33,7 +33,7 @@ function cell(r) {
 function detail(id) {
   if (!id) return `<div class="empty">👆 คลิก${UNIT}เพื่อดูรายละเอียด<br>ผู้เช่า · ค่าเช่า · ตู้เย็น · ที่จอดรถ · บิล</div>`;
   const r = db.get('rooms', id), t = M.tenantOf(id), st = M.roomState(r), sl = M.slotsOf(id);
-  const last = db.all('bills').filter(b => b.room === id).sort((a, b) => b.period.localeCompare(a.period))[0];
+  const lasts = M.lastBills(id), mt = M.tenantMeter(t);
   const link = M.lineLinkOf(id);
   return `<div style="display:flex;justify-content:space-between;align-items:start;gap:8px"><div><h3>${UNIT} ${id}</h3><div class="note">${esc(r.label || r.type)}${r.floor ? ' · ' + phase.phaseName(r.floor) : ''}</div></div>
     <span class="pill ${M.ROOM_TXT[st][1]}">${M.ROOM_TXT[st][0]}</span></div>
@@ -45,14 +45,14 @@ function detail(id) {
     <dt>เข้าพัก</dt><dd>${thDate(t?.since)}${t?.since ? ` <span class="note">(${M.stayText(t.since)})</span>` : ''}</dd>
     ${t && !t.company && !t.taxId ? `<dt>วันเกิด</dt><dd>${t.birthDate ? thDate(t.birthDate) + (+t.birthDate.slice(5, 7) === new Date().getMonth() + 1 ? ' 🎂' : '') : '<span class="pill warn">ยังไม่ระบุ</span>'}</dd>` : ''}
     <dt>ค่าเช่า</dt><dd>฿${fmt0(t?.rent ?? r.rent)}</dd>
-    <dt>น้ำ / ไฟ</dt><dd>฿${M.roomRates(r, t).water} / ฿${M.roomRates(r, t).elec} ต่อหน่วย${t && (t.wRate != null || t.eRate != null) ? ' <span class="note">(ตามสัญญา)</span>' : ''}</dd>
+    <dt>น้ำ / ไฟ</dt><dd>${t && !mt.w && !mt.e ? '<span class="note">ไม่จดมิเตอร์ (ผู้เช่าชำระเอง)</span>' : `${mt.w ? '฿' + M.roomRates(r, t).water : 'ไม่จด'} / ${mt.e ? '฿' + M.roomRates(r, t).elec : 'ไม่จด'} ต่อหน่วย`}${t && (mt.w || mt.e) && (t.wRate != null || t.eRate != null) ? ' <span class="note">(ตามสัญญา)</span>' : ''}</dd>
     ${t ? `<dt>เงินประกัน</dt><dd>฿${fmt0(t.deposit)}${M.depositUsed(t) ? ` <span class="note">(หักชำระบิลแล้ว ฿${fmt0(M.depositUsed(t))} · คงเหลือ ฿${fmt0(M.depositLeft(t))})</span>` : ''}${t.rentAdvance ? ` · ล่วงหน้า ฿${fmt0(t.rentAdvance)}` : ''}</dd>` : ''}
     ${t?.note ? `<dt>หมายเหตุ</dt><dd class="note">${esc(t.note)}</dd>` : ''}
     ${feature('fridge') ? `<dt>ตู้เย็น</dt><dd>${t?.fridge ? `🧊 เช่า ฿${fmt0(t.fridge)}/เดือน` : 'ไม่ได้เช่า'}</dd>` : ''}
     <dt>ค่าที่จอด</dt><dd>${t?.parkingFee ? `฿${fmt0(t.parkingFee)}/เดือน` : '-'}</dd>
     <dt>ที่จอดรถ</dt><dd><div class="chips">${sl.length ? sl.map(s => `<button class="chip" data-slot="${s.id}">${s.zone === 'CAR' ? '🚗' : '🏍️'} ${s.id}${s.plate ? ' · ' + esc(s.plate) : ''}</button>`).join('') : '-'}</div></dd>
-    <dt>บิลล่าสุด</dt><dd>${last ? `${periodLabel(last.period, true)} · ฿${fmt0(M.calcBill(last).total)} ${M.billState(last) === 'internal' ? `<span class="pill idle">ส่วนกลาง</span>`
-      : `<button class="pill ${M.BILL_TXT[M.billState(last)][1]} pay-btn" data-a="lastbill" title="${['paid', 'partial'].includes(M.billState(last)) ? 'ดูรายละเอียดการโอน / แก้ไข' : 'รับชำระเงิน'}">${M.BILL_TXT[M.billState(last)][0]} ${hasSlipIssue(last) ? '⚠️ ตรวจสลิป' : ['paid', 'partial'].includes(M.billState(last)) ? '🔍' : '💰'}</button>`}` : '-'}</dd>
+    <dt>บิลล่าสุด</dt><dd>${lasts.map(last => `<div>${periodLabel(last.period, true)}${M.isUtil(last) ? ' น้ำ-ไฟ' : ''} · ฿${fmt0(M.calcBill(last).total)} ${M.billState(last) === 'internal' ? `<span class="pill idle">ส่วนกลาง</span>`
+      : `<button class="pill ${M.BILL_TXT[M.billState(last)][1]} pay-btn" data-lb="${esc(last.id)}" title="${['paid', 'partial'].includes(M.billState(last)) ? 'ดูรายละเอียดการโอน / แก้ไข' : 'รับชำระเงิน'}">${M.BILL_TXT[M.billState(last)][0]} ${hasSlipIssue(last) ? '⚠️ ตรวจสลิป' : ['paid', 'partial'].includes(M.billState(last)) ? '🔍' : '💰'}</button>`}</div>`).join('') || '-'}</dd>
     <dt>LINE</dt><dd>${link ? `✅ ${esc(link.displayName || M.lineName(id))}` : `<span class="note">ยังไม่ผูก (${esc(M.lineName(id))})</span>`}</dd>
     ${t ? `<dt>บัตร ปชช.</dt><dd id="idthumb">${t.idPhoto ? 'กำลังโหลด…' : '<span class="pill bad">ยังไม่แนบ</span>'}</dd>` : ''}
   </dl>
@@ -78,7 +78,7 @@ function popupHtml(id) {
       ${row('เนื้อที่', area ? `${fmt0(area)} ตร.ม.` : '')}
       ${c ? row('เริ่มเช่า', thDate(c.start)) + row('สิ้นสุดสัญญา', `<span class="${x?.soon ? 'blink-red' : ''}">${thDate(c.end)}</span> <span class="note ${x?.soon ? 'blink-red' : ''}">(${esc(x?.label || '')})</span>`) : ''}
       ${c ? row('เงินประกัน', `ความเสียหาย ฿${fmt0(dep)} + ทำความสะอาด ฿${fmt0(cln)}${key ? ` + กุญแจ ฿${fmt0(key)}` : ''} = <b>฿${fmt0(dep + cln + key)}</b>`) : ''}
-      ${row('มิเตอร์น้ำ', mt('w'))}${row('ไฟฟ้า', t.selfElec ? '<span class="pill idle">⚡ ผู้เช่าขอไฟฟ้าจากการไฟฟ้าเอง</span>' : mt('e'))}
+      ${row('มิเตอร์น้ำ', M.tenantMeter(t).w ? mt('w') : '<span class="pill idle">ไม่จด — ผู้เช่าชำระเอง</span>')}${row('ไฟฟ้า', !M.tenantMeter(t).e && !t.selfElec ? '<span class="pill idle">ไม่จด — ผู้เช่าชำระเอง</span>' : t.selfElec && !M.tenantMeter(t).e ? '<span class="pill idle">⚡ ผู้เช่าขอไฟฟ้าจากการไฟฟ้าเอง</span>' : mt('e'))}
     </dl></div>`;
     html = html.replace('<dl>', block + '<dl>');
   }
@@ -368,10 +368,10 @@ function wire(root, id, re, nav, inModal = false) {
   act('out')?.addEventListener('click', then(() => moveOut(t, re)));
   act('del')?.addEventListener('click', then(() => deleteTenant(t, re)));
   act('contract')?.addEventListener('click', then(() => import('./contract.js').then(m => m.openContract(t, re))));
-  act('lastbill')?.addEventListener('click', then(() => {
-    const lb = db.all('bills').filter(b => b.room === id).sort((a, b) => b.period.localeCompare(a.period))[0];
+  root.querySelectorAll('[data-lb]').forEach(x => x.addEventListener('click', then(() => {
+    const lb = db.get('bills', x.dataset.lb); if (!lb) return;
     ['paid', 'partial'].includes(M.billState(lb)) ? openPaymentDetail(lb, re) : openPayment(lb, re);
-  }));
+  })));
   act('undo')?.addEventListener('click', then(() => cancelMoveOut(M.pastTenantsOf(id)[0], re)));
   act('refund')?.addEventListener('click', () => printRefund(M.pastTenantsOf(id)[0]));
   root.querySelectorAll('[data-past]').forEach(tr => tr.onclick = then(() => openTenantHistory(db.get('tenants', tr.dataset.past), re)));

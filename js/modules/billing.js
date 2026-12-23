@@ -6,7 +6,7 @@ import * as auth from '../core/auth.js';
 import { isServerMode, SITE } from '../core/config.js';
 import { docHtml, docCss, printDocs } from '../core/docs.js';
 import { printInFrame } from '../core/printframe.js';
-import { printIncomeSummary } from '../core/incomeReport.js';
+import { viewIncomeSummary } from '../core/incomeReport.js';
 import { esc, fmt, fmt0, toast, openModal, closeModal, confirmBox, periodLabel, periodOf, shiftPeriod, thDate, uid } from '../core/ui.js';
 import * as api from '../core/api.js';
 import { compress, fileToDataUrl, photoThumb } from './tenants.js';
@@ -23,31 +23,39 @@ const LINE_TXT = { queued: '⏳ รอส่ง LINE', sent: '✅ ส่ง LINE
 const isCommon = room => ['office', 'laundry'].includes(db.get('rooms', room)?.kind) && !M.tenantOf(room);
 
 // บิลของห้องในเดือนที่เลือก (ถ้ายังไม่มีให้สร้างร่างในหน่วยความจำ)
-function billFor(r) {
-  const ex = db.get('bills', M.billId(period, r.id));
-  if (ex) return ex;
-  const t = M.tenantOf(r.id), pm = M.prevMeters(r.id, period), rt = M.roomRates(r, t);   // อัตราน้ำ/ไฟตามสัญญาผู้เช่า
+function billFor(r, kind = 'rent') {
+  const ex = db.get('bills', M.billId(period, r.id, kind));
+  if (ex && ex.status !== 'draft') return ex;
+  if (kind === 'util') return utilFor(r, ex);
+  if (ex) return ex.noMeter && !ex.kind ? { ...ex, kind: 'rent' } : ex;
+  const t = M.tenantOf(r.id);
   const lastName = db.all('bills').filter(b => b.room === r.id).sort((a, b) => b.period.localeCompare(a.period))[0]?.tenantName;
-  const ms = M.meterSetup(t, r.id, period);   // มิเตอร์เพิ่ม · ไฟฟ้าเอง · อัตราตามสัญญาเช่าคลัง
-  if (!M.meterOn()) return { id: M.billId(period, r.id), period, room: r.id, tenantId: t?.id || '', tenantName: t?.name || lastName || r.label || '', lang: t?.lang || 'th',
+  return { id: M.billId(period, r.id), kind: 'rent', period, room: r.id, tenantId: t?.id || '', tenantName: t?.name || lastName || r.label || '', lang: t?.lang || 'th',
     rent: t ? Number(t.rent ?? r.rent) || 0 : (r.kind === 'room' ? 0 : Number(r.rent) || 0), noMeter: true,
-    ...(t?.extraRooms?.length ? { rooms: M.roomsOfTenant(t) } : {}),
-    fridge: Number(t?.fridge) || 0, parking: Number(t?.parkingFee) || 0, items: [], payments: [], status: 'draft', _new: true };
-  return { id: M.billId(period, r.id), period, room: r.id, tenantId: t?.id || '', tenantName: t?.name || lastName || r.label || '', lang: t?.lang || 'th',
-    rent: t ? Number(t.rent ?? r.rent) || 0 : (r.kind === 'room' ? 0 : Number(r.rent) || 0),
-    wPrev: ms.wPrev !== undefined ? ms.wPrev : pm.w, wCur: null, wRate: rt.water, ePrev: ms.selfE ? null : ms.ePrev !== undefined ? ms.ePrev : pm.e, eCur: null, eRate: rt.elec,
-    ...(ms.selfE ? { selfE: true } : {}), ...(ms.mx.length ? { mx: ms.mx } : {}), ...(ms.tier ? { tier: ms.tier } : {}),
     ...(t?.extraRooms?.length ? { rooms: M.roomsOfTenant(t) } : {}),   // สัญญาหลายคลัง: บิลรวมใบเดียว
     fridge: Number(t?.fridge) || 0, parking: Number(t?.parkingFee) || 0, items: [], payments: [], status: 'draft', _new: true };
 }
+// บิลน้ำ-ไฟ (แยกใบจากค่าเช่า) · ร่างที่บันทึกไว้แล้ว: ปรับตามที่เลือกจดมิเตอร์ในหน้าผู้เช่าล่าสุด
+function utilFor(r, ex) {
+  const t = M.tenantOf(r.id), mt = M.tenantMeter(t);
+  const pm = M.prevMeters(r.id, period), rt = M.roomRates(r, t);   // อัตราน้ำ/ไฟตามสัญญาผู้เช่า
+  const ms = M.meterSetup(t, r.id, period);   // มิเตอร์เพิ่ม · ไฟฟ้าเอง · อัตราตามสัญญาเช่าคลัง
+  const wPrev = !mt.w ? null : ms.wPrev !== undefined ? ms.wPrev : pm.w, ePrev = ms.selfE ? null : ms.ePrev !== undefined ? ms.ePrev : pm.e;
+  if (ex && (ex.tenantId || '') === (t?.id || '')) return { ...ex, noW: !mt.w, selfE: ms.selfE, wPrev: ex.wPrev ?? wPrev, ePrev: ex.ePrev ?? ePrev };
+  return { id: M.billId(period, r.id, 'util'), kind: 'util', period, room: r.id, tenantId: t?.id || '', tenantName: t?.name || r.label || '', lang: t?.lang || 'th', rent: 0,
+    ...(mt.w ? {} : { noW: true }), wPrev, wCur: null, wRate: rt.water, ePrev, eCur: null, eRate: rt.elec,
+    ...(ms.selfE ? { selfE: true } : {}), ...(ms.mx.length ? { mx: ms.mx } : {}), ...(ms.tier ? { tier: ms.tier } : {}),
+    ...(t?.extraRooms?.length ? { rooms: M.roomsOfTenant(t) } : {}),   // สัญญาหลายคลัง: บิลรวมใบเดียว
+    fridge: 0, parking: 0, items: [], payments: [], status: 'draft', _new: true };
+}
 // คลังร่วมในสัญญาเดียวกัน: ไม่มีบิลแยก (มิเตอร์อยู่ในบิลของคลังหลักเป็นมิเตอร์เพิ่ม) — ยกเว้นมีบิลเดิมของเดือนนั้นอยู่แล้ว
-const rowsFor = () => M.rooms().filter(r => db.get('bills', M.billId(period, r.id)) || (!M.isJoinedRoom(r.id) && (r.kind !== 'room' || M.tenantOf(r.id)))).map(billFor);
+const rowsFor = () => M.billSlots(period).map(s => billFor(s.room, s.kind));
 
 function prevUnits(room) {
-  const b = db.all('bills').filter(x => x.room === room && x.period < period).sort((a, c) => c.period.localeCompare(a.period))[0];
+  const b = db.all('bills').filter(x => x.room === room && x.period < period && !x.noMeter).sort((a, c) => c.period.localeCompare(a.period))[0];
   return b ? M.calcBill(b) : null;
 }
-const odd = b => { const c = M.calcBill(b), p = prevUnits(b.room);
+const odd = b => { if (b.noMeter) return false; const c = M.calcBill(b), p = prevUnits(b.room);
   return (c.wu != null && c.wu < 0) || (c.eu != null && c.eu < 0) || (p && c.eu != null && p.eu > 0 && c.eu > p.eu * 2.5) || (p && c.wu != null && p.wu > 0 && c.wu > p.wu * 3); };
 
 // เก็บยอดที่คำนวณไว้ในบิลด้วย (ให้ Google Sheet อ่านง่าย)
@@ -58,7 +66,7 @@ async function save(b) {
 
 async function issue(b) {
   if (b.status !== 'draft') return b;
-  return save({ ...b, status: 'issued', issuedAt: new Date().toISOString(), dueDate: M.dueDate(b.period), invoiceNo: b.invoiceNo || M.nextInvoiceNo(b.period) });
+  return save({ ...b, status: 'issued', issuedAt: new Date().toISOString(), dueDate: M.dueDate(b.period), invoiceNo: b.invoiceNo || M.nextInvoiceNo(b.period, M.isUtil(b) ? 'U' : '') });
 }
 
 async function sendLine(list) {
@@ -80,12 +88,17 @@ export async function openPayment(b, done) {
   const c = M.calcBill(b), today = new Date().toISOString().slice(0, 10);
   const lateDays = Math.max(0, Math.floor((new Date(today) - new Date(b.dueDate || M.dueDate(b.period))) / 864e5));
   let extras = [], slip = null, ai = null;
-  const box = openModal(`<h3>💰 รับชำระเงิน — ห้อง ${b.room}</h3>
+  // บิลอีกใบของเดือนเดียวกันที่ออกแล้วและยังค้าง (ค่าเช่า ↔ น้ำ-ไฟ) — ผู้เช่าโอนก้อนเดียวจ่ายสองใบได้
+  const sib = (s => s && s.status === 'issued' && M.calcBill(s).balance > 0 ? s : null)(M.siblingOf(b)), sibBal = sib ? M.calcBill(sib).balance : 0;
+  const nameOf = x => M.kindName(x) || 'ใบนี้';
+  const box = openModal(`<h3>💰 รับชำระเงิน — ห้อง ${b.room}${M.kindName(b) ? ' · ' + M.kindName(b) : ''}</h3>
     <p class="note" style="margin-top:-8px">${esc(b.tenantName)} · บิล${periodLabel(b.period)} · เลขที่ ${esc(b.invoiceNo || '-')}</p>
     <div class="kpis" style="margin-bottom:8px">
       <div class="card kpi"><div class="v" style="font-size:20px">฿${fmt(c.total)}</div><div class="l">ยอดบิล</div></div>
       <div class="card kpi"><div class="v" style="font-size:20px">฿${fmt(c.paid)}</div><div class="l">ชำระแล้ว</div></div>
       <div class="card kpi"><div class="v" style="font-size:20px;color:var(--bad)">฿${fmt(c.balance)}</div><div class="l">ค้างชำระ${lateDays ? ` · เกินกำหนด ${lateDays} วัน` : ''}</div></div></div>
+    ${sib ? `<label class="card" style="display:flex;gap:10px;align-items:center;padding:10px 12px;margin-bottom:10px"><input type="checkbox" id="py-both" style="width:auto">
+      <span><b>รับรวมกับบิล${esc(nameOf(sib))}</b> เลขที่ ${esc(sib.invoiceNo || '-')} (ค้าง ฿${fmt(sibBal)})<br><span class="note">ใช้เมื่อผู้เช่าโอนก้อนเดียวจ่าย 2 ใบ · ออกใบเสร็จแยกคนละใบ</span></span></label>` : ''}
     <form class="form" onsubmit="return false">
       <label>ค่าปรับ</label><input id="py-fine" type="number" min="0" step="10" value="0" placeholder="บาท">
       <label class="full" style="display:flex;justify-content:space-between;align-items:center"><span>รายการอื่น</span><button class="btn sm" type="button" id="py-add">＋ เพิ่มรายการ</button></label>
@@ -108,7 +121,8 @@ export async function openPayment(b, done) {
     </form>
     <div class="card" style="margin-top:12px;padding:12px">
       <div class="toolbar" style="justify-content:space-between"><span>ยอดที่ต้องชำระทั้งหมด</span><b id="py-due"></b></div>
-      <div class="toolbar" style="justify-content:space-between;margin-top:4px;font-size:17px"><span id="py-lbl"></span><b id="py-left"></b></div></div>
+      <div class="toolbar" style="justify-content:space-between;margin-top:4px;font-size:17px"><span id="py-lbl"></span><b id="py-left"></b></div>
+      <div class="note" id="py-split" hidden style="margin-top:6px"></div></div>
     <div class="card" id="py-short" style="margin-top:10px;padding:10px 12px" hidden>
       <b style="color:var(--bad)">⚠️ ยอดชำระไม่ครบ — ขาด <span id="py-shortamt"></span></b>
       <div style="margin:6px 0 4px">มีหัก ณ ที่จ่ายหรือไม่?</div>
@@ -129,8 +143,15 @@ export async function openPayment(b, done) {
       <button class="btn cash" id="py-cashfull" title="รับเงินสดเต็มยอด บันทึก และพิมพ์ใบเสร็จทันที">💵 รับเงินสดเต็มจำนวน</button>
       <button class="btn" id="py-ok">บันทึกรับชำระ</button><button class="btn pri" id="py-print">บันทึก + พิมพ์ใบเสร็จ</button></div>`, { wide: true });
   const $b = s => box.querySelector(s), num = s => Number($b(s).value) || 0;
-  const due = () => Math.round((c.balance + num('#py-fine') + extras.reduce((a, o) => a + (Number(o.amount) || 0), 0)) * 100) / 100;
+  const both = () => !!sib && $b('#py-both').checked;
+  const dueOwn = () => Math.round((c.balance + num('#py-fine') + extras.reduce((a, o) => a + (Number(o.amount) || 0), 0)) * 100) / 100;
   const r2 = n => Math.round(n * 100) / 100;
+  const due = () => r2(dueOwn() + (both() ? sibBal : 0));
+  // รับรวม 2 ใบ: หัก ณ ที่จ่ายลงบิลค่าเช่า · เงินตัดใบที่เปิดอยู่ให้ครบก่อน ที่เหลือตัดอีกใบ (แสดงให้เห็นก่อนบันทึก)
+  const split = (cash, wht) => {
+    const w1 = M.isUtil(b) ? 0 : wht, w2 = wht - w1, need1 = r2(dueOwn() - w1), a1 = Math.min(cash, need1), a2 = r2(cash - a1);
+    return { w1, w2, a1, a2, left2: r2(sibBal - a2 - w2), bad: need1 < 0 || r2(sibBal - w2) < 0 };
+  };
   let method = METHODS[0], amtTouched = false, shortAns = '', overAct = '';
   const whtAmt = () => shortAns === 'wht' ? num('#py-wht') : 0;
   const shortBy = () => $b('#py-amt').value === '' ? 0 : Math.max(0, r2(due() - num('#py-amt')));   // ยอดรับน้อยกว่าที่ต้องชำระ
@@ -150,6 +171,11 @@ export async function openPayment(b, done) {
     $b('#py-shortamt').textContent = '฿' + fmt(short); $b('#py-overamt').textContent = '฿' + fmt(over);
     $b('#py-overlbl').textContent = viaCash ? 'ยอดรับเกินมา' : 'ยอดโอนเกินมา';
     $b('#py-whtbox').hidden = shortAns !== 'wht'; $b('#py-oname').hidden = overAct !== 'other';
+    if (sib) {
+      const s = both() && !empty ? split(Math.min(num('#py-amt'), d), wht) : null;
+      $b('#py-split').hidden = !s;
+      if (s) $b('#py-split').innerHTML = `ตัดบิล${esc(nameOf(b))} ฿${fmt(s.a1)}${s.w1 ? ` + หัก ณ ที่จ่าย ฿${fmt(s.w1)}` : ''} · ตัดบิล${esc(nameOf(sib))} ฿${fmt(s.a2)}${s.w2 ? ` + หัก ณ ที่จ่าย ฿${fmt(s.w2)}` : ''}${s.left2 > 0 ? ` <b style="color:var(--bad)">(ใบนี้ยังค้าง ฿${fmt(s.left2)})</b>` : ''}`;
+    }
     $b('#py-whtmsg').textContent = shortAns !== 'wht' || !wht ? '' : left > 0 ? `ยังขาดอีก ฿${fmt(left)}` : left < 0 ? 'มากกว่าส่วนต่าง' : 'พอดีกับส่วนต่าง';
   };
   // ส่วนต่างถูกระบุวิธีจัดการแล้วหรือยัง
@@ -164,6 +190,7 @@ export async function openPayment(b, done) {
   };
   $b('#py-add').onclick = () => { extras.push({ name: '', amount: '' }); drawExtras(); box.querySelector(`[data-x="${extras.length - 1}"][data-k="name"]`).focus(); };
   $b('#py-fine').oninput = calc;
+  if (sib) $b('#py-both').onchange = () => { calc(); renderVerify(); };
   $b('#py-amt').oninput = () => { amtTouched = true; calc(); };
 
   // ช่องทางชำระ: เงินสด → แสดงช่องรับเงินมา/เงินทอน · หักเงินประกัน → แสดงยอดประกันคงเหลือ · ทั้งสองแบบซ่อนส่วนสลิป
@@ -282,6 +309,10 @@ export async function openPayment(b, done) {
     if (slip && (dup = findDuplicate({ ref: slipRef, hash: slipHash }))) { showDup(); return $b('#py-err').textContent = 'สลิปนี้เคยใช้รับชำระแล้ว บันทึกซ้ำไม่ได้'; }
     renderVerify();
     if (slipIssues(checks).length && !$b('#py-ack')?.checked) return $b('#py-err').textContent = 'ผลตรวจสลิปไม่ผ่าน — ตรวจสอบยอด/วันที่ หรือติ๊กยืนยันก่อนบันทึก';
+    const refund0 = over && overAct !== 'other', sp = both() ? split(refund0 ? dueNow : over ? r2(amt - over) : amt, wht) : null;
+    if (sp?.bad) return $b('#py-err').textContent = 'หัก ณ ที่จ่ายมากกว่ายอดบิลค่าเช่า';
+    if (sp && !(sp.a2 > 0)) return $b('#py-err').textContent = `ยอดที่รับไม่พอตัดบิล${nameOf(sib)} — เอาเครื่องหมาย "รับรวม" ออก แล้วรับชำระทีละใบ`;
+    if (sp) sp.a1 = r2(sp.a1 + (over && !refund0 ? over : 0));   // ยอดเกินที่เป็นค่าใช้จ่ายอื่น เพิ่มในใบที่เปิดอยู่
     let nb = await issue(b);
     const add = [];
     if (num('#py-fine') > 0) add.push({ name: lateDays ? `ค่าปรับชำระล่าช้า (${lateDays} วัน)` : 'ค่าปรับ', qty: 1, price: num('#py-fine'), amount: num('#py-fine') });
@@ -297,16 +328,31 @@ export async function openPayment(b, done) {
     const refund = over && overAct !== 'other';
     const pay = { date: $b('#py-date').value, amount: refund ? dueNow : amt, method, ref: $b('#py-ref').value.trim(), slipId, slipRef, slipHash, aiRead: !!ai,
       slipRead: slipRead || null, slipCheck: checks.length ? { at: new Date().toISOString(), checks, acknowledged: !!$b('#py-ack')?.checked } : null,
-      by: auth.current().email, receiptNo: M.nextInvoiceNo(b.period, 'R') };
+      by: auth.current().email, receiptNo: M.nextInvoiceNo(b.period, M.receiptPrefix(b)) };
     if (wht) pay.wht = wht;
     if (short && shortAns === 'none') pay.shortfall = short;
+    // รับรวม 2 ใบ: แต่ละใบเก็บยอดที่ตัดของตัวเอง และอ้างถึงกันใน combined (total = ยอดที่รับจริงทั้งก้อน)
+    let sibPay = null;
+    if (sp) {
+      sibPay = { ...pay, amount: sp.a2, slipCheck: null, receiptNo: M.nextInvoiceNo(sib.period, M.receiptPrefix(sib)), combined: { billId: b.id, receiptNo: pay.receiptNo, total: amt } };
+      delete sibPay.wht; delete sibPay.shortfall; if (sp.w2) sibPay.wht = sp.w2; if (sp.left2 > 0) sibPay.shortfall = sp.left2;
+      pay.amount = sp.a1; delete pay.wht; delete pay.shortfall; if (sp.w1) pay.wht = sp.w1;
+      const left1 = r2(dueOwn() - (Math.min(sp.a1, dueOwn())) - sp.w1); if (left1 > 0) pay.shortfall = left1;
+      pay.combined = { billId: sib.id, receiptNo: sibPay.receiptNo, total: amt };
+    }
     if (refund) pay.received = amt;
     if (over) pay.overpay = { amount: over, action: overAct, name: $b('#py-oname').value.trim(), note: $b('#py-onote').value.trim() };
     const items = [...(nb.items || []), ...add], payments = [...(nb.payments || []), pay], cc = M.calcBill({ ...nb, items, payments });
     nb = await save({ ...nb, items, payments, status: cc.balance <= 0 ? 'paid' : 'issued', paidAt: cc.balance <= 0 ? pay.date : '' });
+    let sb = null;
+    if (sibPay) {
+      const cur = db.get('bills', sib.id), ps = [...(cur.payments || []), sibPay], c2 = M.calcBill({ ...cur, payments: ps });
+      sb = await save({ ...cur, payments: ps, status: c2.balance <= 0 ? 'paid' : 'issued', paidAt: c2.balance <= 0 ? sibPay.date : '' });
+    }
     closeModal();
-    toast(cc.balance <= 0 ? `ห้อง ${b.room} ชำระครบแล้ว` : `รับชำระบางส่วน — คงค้าง ฿${fmt(cc.balance)}`, 3500);
-    if (print) printDocs([nb], { type: 'receipt', payment: pay });
+    if (sb) { const l = r2(cc.balance + M.calcBill(sb).balance); toast(l <= 0 ? `ห้อง ${b.room} ชำระครบทั้ง 2 บิลแล้ว` : `รับชำระ 2 บิลแล้ว — คงค้างรวม ฿${fmt(l)}`, 3500); }
+    else toast(cc.balance <= 0 ? `ห้อง ${b.room}${M.kindName(b) ? ' ' + M.kindName(b) : ''} ชำระครบแล้ว` : `รับชำระบางส่วน — คงค้าง ฿${fmt(cc.balance)}`, 3500);
+    if (print) printDocs(sb ? [nb, sb] : [nb], x => ({ type: 'receipt', payment: x === sb ? sibPay : pay }));
     done?.(nb);
   };
   $b('#py-ok').onclick = () => commit(false);
@@ -318,11 +364,11 @@ export async function openPayment(b, done) {
 // ---------- รายละเอียดการชำระ: ดูการโอน/สลิป · แก้ไข · ลบ · พิมพ์ใบเสร็จ ----------
 const OVER_TXT = { transfer: 'โอนเงินคืน', cash: 'คืนเป็นเงินสด', other: 'ค่าใช้จ่ายอื่นๆ ที่จ่ายเพิ่ม' };
 // ตรวจสลิปย้อนหลัง: เทียบกับยอดรับจริง และหักภาษีหัก ณ ที่จ่ายออกจากยอดที่ต้องโอน
-const slipArgs = (b, p, amount = p.received ?? p.amount) => [{ amount, date: p.date },
-  { ...M.payWindow(b, p), expected: M.payWindow(b, p).balance - (Number(p.wht) || 0), handled: !!(p.wht || p.shortfall || p.overpay) }];
+const slipArgs = (b, p, amount = p.combined?.total ?? p.received ?? p.amount) => [{ amount, date: p.date },
+  { ...M.payWindow(b, p), expected: M.payWindow(b, p).balance - (Number(p.wht) || 0), handled: !!(p.wht || p.shortfall || p.overpay || p.combined) }];
 export function openPaymentDetail(b, done) {
   const c = M.calcBill(b), pays = b.payments || [];
-  const box = openModal(`<h3>🧾 การชำระเงิน — ห้อง ${b.room}</h3>
+  const box = openModal(`<h3>🧾 การชำระเงิน — ห้อง ${b.room}${M.kindName(b) ? ' · ' + M.kindName(b) : ''}</h3>
     <p class="note" style="margin-top:-8px">${esc(b.tenantName)} · บิล${periodLabel(b.period)} · เลขที่ ${esc(b.invoiceNo || '-')} ·
       <span class="pill ${M.BILL_TXT[M.billState(b)][1]}">${M.BILL_TXT[M.billState(b)][0]}</span></p>
     <div class="kpis" style="margin-bottom:8px">
@@ -337,6 +383,7 @@ export function openPaymentDetail(b, done) {
           <dt>จำนวนเงิน</dt><dd><b>฿${fmt(p.amount)}</b></dd>
           ${p.wht ? `<dt>หัก ณ ที่จ่าย</dt><dd>฿${fmt(p.wht)}</dd>` : ''}
           ${p.overpay ? `<dt>ยอดเกินมา</dt><dd style="color:var(--bad)">฿${fmt(p.overpay.amount)} — ${esc(OVER_TXT[p.overpay.action] || '')}${p.overpay.name ? ': ' + esc(p.overpay.name) : ''}${p.overpay.note ? ' · ' + esc(p.overpay.note) : ''}</dd>` : ''}
+          ${p.combined ? `<dt>รับรวม 2 บิล</dt><dd>ยอดรับทั้งก้อน ฿${fmt(p.combined.total)} · อีกใบ: ใบเสร็จ ${esc(p.combined.receiptNo)}</dd>` : ''}
           <dt>ช่องทาง</dt><dd>${METHOD_ICON[p.method] || ''} ${esc(p.method || p.note || '-')}</dd>
           <dt>เลขอ้างอิง</dt><dd>${esc(p.ref || p.slipRef || '-')}</dd>
           <dt>บันทึกโดย</dt><dd class="note">${esc(p.by || (b.legacy ? 'นำเข้าจากโปรแกรมเดิม' : '-'))}${p.aiRead ? ' · อ่านสลิปด้วย AI' : ''}${p.editedBy ? ` · แก้ไขโดย ${esc(p.editedBy)}` : ''}</dd>
@@ -346,7 +393,7 @@ export function openPaymentDetail(b, done) {
         <div style="width:200px;text-align:center" data-slip="${esc(p.slipId || '')}">${p.slipId ? '<span class="note">กำลังโหลดสลิป…</span>' : '<span class="note">ไม่มีสลิป</span>'}</div>
       </div>
       <div class="acts" style="margin-top:8px">${p.slipId ? `<button class="btn sm pri" data-verify="${i}">🔍 ตรวจสลิป</button>` : ''}
-        ${p.slipRead?.amount > 0 && p.slipRead.amount !== (p.received ?? p.amount) ?`<button class="btn sm" data-useslip="${i}">ใช้ยอดตามสลิป ฿${fmt(p.slipRead.amount)}</button>` : ''}
+        ${!p.combined && p.slipRead?.amount > 0 && p.slipRead.amount !== (p.received ?? p.amount) ?`<button class="btn sm" data-useslip="${i}">ใช้ยอดตามสลิป ฿${fmt(p.slipRead.amount)}</button>` : ''}
         <button class="btn sm" data-edit="${i}">✏️ แก้ไข</button><button class="btn sm" data-rc="${i}">🖨️ พิมพ์ใบเสร็จ</button>
         ${auth.can('data.delete') ? `<button class="btn sm danger" data-del="${i}">ลบรายการนี้</button>` : ''}</div>
       <div data-form="${i}"></div></div>`).join('') || '<p class="note">ยังไม่มีการชำระ</p>'}
@@ -388,7 +435,7 @@ export function openPaymentDetail(b, done) {
   });
   box.querySelectorAll('[data-del]').forEach(x => x.onclick = async () => {
     const p = pays[+x.dataset.del];
-    if (!await confirmBox(`ลบรายการชำระ ฿${fmt(p.amount)} (${p.receiptNo || '-'}) ของห้อง ${b.room}?`, 'ลบ')) return openPaymentDetail(b, done);
+    if (!await confirmBox(`ลบรายการชำระ ฿${fmt(p.amount)} (${p.receiptNo || '-'}) ของห้อง ${b.room}?${p.combined ? ` รายการนี้รับรวมกับใบเสร็จ ${p.combined.receiptNo} ซึ่งจะไม่ถูกลบ ถ้าต้องการให้ลบที่บิลอีกใบด้วย` : ''}`, 'ลบ')) return openPaymentDetail(b, done);
     savePays(pays.filter((_, i) => i !== +x.dataset.del), 'ลบรายการชำระแล้ว');
   });
   box.querySelectorAll('[data-edit]').forEach(x => x.onclick = () => {
@@ -493,18 +540,19 @@ async function openBill(b, rerender) {
   on('print', async () => { if (!ready()) return; b = await issue(b); printDocs([b], { lang: lang() }); rerender(); });
   on('printline', async () => { if (!ready()) return; b = await issue(b); printDocs([b], { lang: lang() }); await sendLine([b]); closeModal(); rerender(); });
   on('line', async () => { if (!ready()) return; if (await sendLine([b])) { closeModal(); rerender(); } });
-  on('del', async () => { if (await confirmBox(`ลบบิลห้อง ${b.room} เดือน ${periodLabel(b.period)}?`, 'ลบบิล')) { await db.remove('bills', b.id); closeModal(); rerender(); } });
+  on('del', async () => { if (await confirmBox(`ลบบิล${M.kindName(b)}ห้อง ${b.room} เดือน ${periodLabel(b.period)}?`, 'ลบบิล')) { await db.remove('bills', b.id); closeModal(); rerender(); } });
 }
 
 export default {
-  id: 'billing', get title() { try { return M.meterOn() ? 'จดมิเตอร์ / ออกบิล' : 'ออกบิลค่าเช่า'; } catch { return 'จดมิเตอร์ / ออกบิล'; } }, icon: '🧾',
+  id: 'billing', get title() { try { return M.anyMeter() ? 'จดมิเตอร์ / ออกบิล' : 'ออกบิลค่าเช่า'; } catch { return 'จดมิเตอร์ / ออกบิล'; } }, icon: '🧾',
   render(el, nav, arg) {
     if (arg?.room) { focusRoom = arg.room; const lb = db.all('bills').filter(b => b.room === arg.room).map(b => b.period).sort().pop(); if (lb) period = lb; arg.room = null; }
     const rows = rowsFor();
     const ready = rows.filter(b => M.calcBill(b).ready), drafts = ready.filter(b => b.status === 'draft');
     const issued = rows.filter(b => b.status !== 'draft');
     const sum = issued.reduce((a, b) => a + M.calcBill(b).total, 0), paid = issued.filter(b => ['paid', 'internal'].includes(M.billState(b)));
-    const mOn = M.meterOn();   // ปิดการจดมิเตอร์: ไม่แสดงช่องน้ำ/ไฟ
+    const mOn = rows.some(b => !b.noMeter);   // ไม่มีผู้เช่าที่จดมิเตอร์: ไม่แสดงช่องน้ำ/ไฟ
+    const noRead = rows.filter(b => !M.calcBill(b).ready);
     const opts = [...new Set([shiftPeriod(periodOf(), 1), periodOf(), period, ...M.periods().slice(0, 24)])].sort().reverse();
 
     el.innerHTML = `
@@ -514,23 +562,23 @@ export default {
         ${mOn ? `<label class="note">วันที่จดมิเตอร์</label><input class="input" type="date" id="mdate" value="${meterDate}">` : ''}
       </div></div>
     <div class="toolbar" style="margin-bottom:12px">
-      <button class="btn pri" id="issue" ${drafts.length ? '' : 'disabled'}>ออกใบแจ้งหนี้ ${drafts.length} ห้อง</button>
-      <button class="btn" id="printall" ${issued.length ? '' : 'disabled'}>🖨️ พิมพ์ใบแจ้งหนี้ทั้งหมด</button>
-      <button class="btn" id="incsum" ${issued.length ? '' : 'disabled'}>🖨️ พิมพ์สรุปรายได้</button>
+      <button class="btn pri" id="issue" ${drafts.length ? '' : 'disabled'}>ออกใบแจ้งหนี้ ${drafts.length} ${mOn ? 'ใบ' : 'ห้อง'}</button>
+      <button class="btn" id="printall" ${issued.length || drafts.length ? '' : 'disabled'}>🖨️ พิมพ์ใบแจ้งหนี้ทั้งหมด</button>
+      <button class="btn" id="incsum">👁 ดู / พิมพ์สรุปรายได้</button>
       <button class="btn line" id="lineall" ${issued.length || drafts.length ? '' : 'disabled'}>🖨️ พิมพ์ + ส่ง LINE ทุกห้อง</button>
       ${mOn ? '<button class="btn" id="form">📋 แบบฟอร์มจดมิเตอร์</button>' : ''}</div>
     <div class="kpis">
-      <div class="card kpi"><div class="v">${ready.length}/${rows.length}</div><div class="l">${mOn ? 'จดมิเตอร์แล้ว' : 'พร้อมออกบิล'}</div></div>
+      <div class="card kpi"><div class="v" id="k-ready">${ready.length}/${rows.length}</div><div class="l">พร้อมออกบิล${mOn ? ' (ใบ)' : ''}</div></div>
       <div class="card kpi"><div class="v">${issued.length}</div><div class="l">ออกบิลแล้ว</div></div>
       <div class="card kpi"><div class="v">฿${fmt0(sum)}</div><div class="l">ยอดเรียกเก็บ</div></div>
       <div class="card kpi"><div class="v">${paid.length}/${issued.length}</div><div class="l">ชำระครบแล้ว</div></div>
     </div>
-    ${!mOn ? `<p class="note">บิล${periodLabel(period)} = ค่าเช่า${periodLabel(period, true)} (ผู้เช่าชำระค่าน้ำ/ไฟกับการไฟฟ้า/ประปาเอง · เปิดจดมิเตอร์ได้ที่ ตั้งค่า > อัตราค่าบริการ) · ครบกำหนดชำระ ${thDate(M.dueDate(period))}</p>` : ''}
-    <p class="note" ${mOn ? '' : 'hidden'}>บิล${periodLabel(period)} = ค่าเช่า${periodLabel(period, true)} + น้ำไฟที่จดปลาย${periodLabel(shiftPeriod(period, -1), true)} · ครบกำหนดชำระ ${thDate(M.dueDate(period))} ·
+    ${!mOn ? `<p class="note">บิล${periodLabel(period)} = ค่าเช่า${periodLabel(period, true)} (ผู้เช่าชำระค่าน้ำ/ไฟกับการไฟฟ้า/ประปาเอง · ต้องการจดมิเตอร์รายใด ติ๊กที่ ผู้เช่า > แก้ไขข้อมูล) · ครบกำหนดชำระ ${thDate(M.dueDate(period))}</p>` : ''}
+    <p class="note" ${mOn ? '' : 'hidden'}>บิล${periodLabel(period)} = ใบค่าเช่า${periodLabel(period, true)} และใบน้ำ-ไฟที่จดปลาย${periodLabel(shiftPeriod(period, -1), true)} · ครบกำหนดชำระ ${thDate(M.dueDate(period))} ·
       ${M.rates().minOn ? `ขั้นต่ำ น้ำ ${M.minUnits('w')} หน่วย ไฟ ${M.minUnits('e')} หน่วย (× อัตราตามสัญญา)` : 'ไม่มีขั้นต่ำ'} · กด Enter ไปห้องถัดไป · แถวสีเหลือง = หน่วยผิดปกติ</p>
     <div class="scroll"><table class="tbl"><thead><tr>
-      <th>${SITE.unit || 'ห้อง'}</th><th>ผู้เช่า</th>${mOn ? '<th class="n">น้ำ เดิม</th><th class="n">น้ำ ใหม่</th><th class="n">หน่วย</th><th class="n">ไฟ เดิม</th><th class="n">ไฟ ใหม่</th><th class="n">หน่วย</th>' : ''}
-      <th class="n">ค่าเช่า</th><th class="n">อื่นๆ</th><th class="n">รวม</th><th>เลขที่</th><th>สถานะ</th><th></th></tr></thead><tbody>
+      <th>${SITE.unit || 'ห้อง'}</th><th>ผู้เช่า</th>${mOn ? '<th>ประเภทบิล</th><th class="n">น้ำ เดิม</th><th class="n">น้ำ ใหม่</th><th class="n">หน่วย</th><th class="n">ไฟ เดิม</th><th class="n">ไฟ ใหม่</th><th class="n">หน่วย</th>' : ''}
+      ${mOn ? '' : '<th class="n">ค่าเช่า</th><th class="n">อื่นๆ</th>'}<th class="n">รวม</th><th>เลขที่</th><th>สถานะ</th><th></th></tr></thead><tbody>
     ${rows.map(b => { const c = M.calcBill(b), s = M.billState(b), lock = s === 'paid';
       const other = (b.fridge || 0) + (b.parking || 0) + c.other + (b.phone || 0);
       const mxW = (b.mx || []).filter(m => m.k === 'w'), mxE = (b.mx || []).filter(m => m.k === 'e'), multi = mxW.length || mxE.length;
@@ -539,19 +587,19 @@ export default {
       // มิเตอร์เพิ่มของห้องเดียวกันแสดงเป็นแถวย่อยใต้ห้อง · ช่อง "หน่วย" ของแถวหลัก = รวมทุกมิเตอร์
       const subs = b.noMeter ? '' : Array.from({ length: Math.max(mxW.length, mxE.length) }, (_, i) => {
         const w = mxW[i], e = mxE[i];
-        return `<tr class="mx-sub" data-r="${b.room}"><td></td><td class="note">↳ ${esc([w?.name, e?.name].filter(Boolean).join(' / '))}</td>
-          ${w ? mxCells(w) : '<td></td><td></td><td></td>'}${e ? mxCells(e) : '<td></td><td></td><td></td>'}<td colspan="6"></td></tr>`;
+        return `<tr class="mx-sub" data-r="${esc(b.id)}"><td></td><td></td><td class="note">↳ ${esc([w?.name, e?.name].filter(Boolean).join(' / '))}</td>
+          ${w ? mxCells(w) : '<td></td><td></td><td></td>'}${e ? mxCells(e) : '<td></td><td></td><td></td>'}<td colspan="4"></td></tr>`;
       }).join('');
       const nm0 = k => multi && (k === 'w' ? mxW : mxE).length ? `<div class="note" style="font-size:11px">${esc((db.get('tenants', b.tenantId)?.meters?.[k] || [])[0] || '')}</div>` : '';
-      return `<tr data-room="${b.room}" data-r="${b.room}" class="${odd(b) ? 'warnrow' : ''}" ${b.room === focusRoom ? 'style="outline:2px solid var(--brand)"' : ''}>
-      <td><b>${b.room}</b></td><td>${esc(b.tenantName)}</td>
-      ${b.noMeter ? (mOn ? '<td class="n" colspan="6"><span class="pill idle">ไม่มีค่าน้ำ/ไฟ (ออกตอนปิดจดมิเตอร์)</span></td>' : '') : `<td class="n">${inp('wPrev', b.wPrev)}${nm0('w')}</td>
-      <td class="n">${inp('wCur', b.wCur, true)}</td><td class="n" data-wu>${c.wu ?? '-'}${mxW.length ? '<div class="note" style="font-size:11px">รวม</div>' : ''}</td>
-      ${b.selfE ? `<td class="n" colspan="3"><span class="pill idle" title="ผู้เช่าชำระค่าไฟกับการไฟฟ้าเอง (ตั้งในสัญญาเช่า)">⚡ ขอไฟฟ้าเอง</span><span data-eu hidden></span></td>`
+      return `<tr data-room="${b.room}" data-kind="${M.isUtil(b) ? 'util' : 'rent'}" data-r="${esc(b.id)}" class="${odd(b) ? 'warnrow' : ''}" ${b.room === focusRoom ? 'style="outline:2px solid var(--brand)"' : ''}>
+      <td><b>${b.room}</b></td><td>${esc(b.tenantName)}</td>${mOn ? `<td style="white-space:nowrap">${M.isUtil(b) ? `${b.noW ? '' : '💧'}${b.selfE ? '' : '⚡'} ${M.utilName(b)}` : b.noMeter ? 'ค่าเช่า' : 'ค่าเช่า + น้ำ-ไฟ (ใบเดียว)'}</td>` : ''}
+      ${b.noMeter ? (mOn ? '<td colspan="6" class="note" style="text-align:center">–</td>' : '') : `${b.noW ? '<td colspan="3" style="text-align:center"><span class="pill idle">💧 ไม่จดมิเตอร์น้ำ</span><span data-wu hidden></span></td>' : `<td class="n">${inp('wPrev', b.wPrev)}${nm0('w')}</td>
+      <td class="n">${inp('wCur', b.wCur, true)}</td><td class="n" data-wu>${c.wu ?? '-'}${mxW.length ? '<div class="note" style="font-size:11px">รวม</div>' : ''}</td>`}
+      ${b.selfE ? `<td colspan="3" style="text-align:center"><span class="pill idle" title="ผู้เช่าชำระค่าไฟกับการไฟฟ้าเอง">⚡ ไม่จดมิเตอร์ไฟ</span><span data-eu hidden></span></td>`
         : `<td class="n">${inp('ePrev', b.ePrev)}${nm0('e')}</td>
       <td class="n">${inp('eCur', b.eCur, true)}</td><td class="n" data-eu>${c.eu ?? '-'}${mxE.length ? '<div class="note" style="font-size:11px">รวม</div>' : ''}</td>`}${mOn ? '' : '<td class="n" colspan="6"></td>'}`}
-      <td class="n">${fmt0(b.rent)}</td><td class="n" title="ตู้เย็น ${b.fridge || 0} · จอดรถ ${b.parking || 0} · อื่น ${c.other}">${other ? fmt0(other) : '-'}</td>
-      <td class="n" data-tot><b>${c.ready ? fmt(c.total) : '-'}</b></td><td>${esc(b.invoiceNo || '')}</td>
+      ${mOn ? '' : `<td class="n">${fmt0(b.rent)}</td><td class="n" title="ตู้เย็น ${b.fridge || 0} · จอดรถ ${b.parking || 0} · อื่น ${c.other}">${other ? fmt0(other) : '-'}</td>`}
+      <td class="n" data-tot title="ค่าเช่า ${fmt(b.rent)} · น้ำ ${fmt(c.water)} · ไฟ ${fmt(c.elec)} · อื่นๆ ${fmt(other)}"><b>${c.ready ? fmt(c.total) : '-'}</b></td><td>${esc(b.invoiceNo || '')}</td>
       <td>${['due', 'late', 'partial'].includes(s) ? `<button class="pill ${M.BILL_TXT[s][1]} pay-btn" data-pay title="กดเพื่อรับชำระเงิน">${M.BILL_TXT[s][0]} 💰</button>`
         : s === 'paid' ? (hasSlipIssue(b) ? `<button class="pill bad pay-btn" data-pdetail title="ผลตรวจสลิปไม่ผ่าน">ชำระแล้ว ⚠️ ตรวจสลิป</button>`
           : `<button class="pill ok pay-btn" data-pdetail title="ดูรายละเอียดการโอน / แก้ไข">ชำระแล้ว 🔍</button>`) : `<span class="pill ${M.BILL_TXT[s][1]}">${M.BILL_TXT[s][0]}</span>`} ${b.lineStatus === 'sent' ? '💬' : b.lineStatus === 'queued' ? '⏳' : ''}</td>
@@ -567,20 +615,27 @@ export default {
       const [, mk, mi, f] = k.split(':');
       b.mx = (b.mx || []).map(m => m.k === mk && m.i === +mi ? { ...m, [f]: v } : m);
     };
-    const subUnit = (room, m) => [...el.querySelectorAll('tr.mx-sub')].filter(x => x.dataset.r === room).map(x => x.querySelector(`[data-mu="${m.k}:${m.i}"]`)).find(Boolean);
+    const subUnit = (id, m) => [...el.querySelectorAll('tr.mx-sub')].filter(x => x.dataset.r === id).map(x => x.querySelector(`[data-mu="${m.k}:${m.i}"]`)).find(Boolean);
+    // จดเลขแล้วอัปเดตปุ่มและจำนวนที่พร้อมออกบิลทันที (ไม่วาดหน้าใหม่ เพื่อให้กรอกช่องถัดไปต่อได้)
+    const syncTop = () => {
+      const rs = rowsFor(), rd = rs.filter(b => M.calcBill(b).ready), dr = rd.filter(b => b.status === 'draft').length, any = dr || rs.some(b => b.status !== 'draft');
+      el.querySelector('#issue').textContent = `ออกใบแจ้งหนี้ ${dr} ${mOn ? 'ใบ' : 'ห้อง'}`; el.querySelector('#issue').disabled = !dr;
+      el.querySelector('#printall').disabled = el.querySelector('#lineall').disabled = !any;
+      el.querySelector('#k-ready').textContent = `${rd.length}/${rs.length}`;
+    };
     el.querySelectorAll('tr[data-room]').forEach(tr => {
-      const room = tr.dataset.room;
-      const cur = () => billFor(db.get('rooms', room));
-      const ins = [...el.querySelectorAll('tr[data-r]')].filter(x => x.dataset.r === room).flatMap(x => [...x.querySelectorAll('input')]);
+      const id = tr.dataset.r;
+      const cur = () => ({ ...billFor(db.get('rooms', tr.dataset.room), tr.dataset.kind) });
+      const ins = [...el.querySelectorAll('tr[data-r]')].filter(x => x.dataset.r === id).flatMap(x => [...x.querySelectorAll('input')]);
       ins.forEach(inp => {
         inp.oninput = () => {   // คำนวณสดในแถว (รวมแถวย่อยมิเตอร์เพิ่ม)
           const b = { ...cur() }; ins.forEach(i => setK(b, i.dataset.k, i.value === '' ? null : Number(i.value)));
           const c = M.calcBill(b), unit = (k, u) => tr.querySelector(`[data-${k}u]`).firstChild && (tr.querySelector(`[data-${k}u]`).firstChild.textContent = u ?? '-');
           unit('w', c.wu); unit('e', c.eu);
-          for (const m of b.mx || []) { const o = subUnit(room, m); if (o) o.textContent = m.cur != null && m.prev != null ? m.cur - m.prev : '-'; }
+          for (const m of b.mx || []) { const o = subUnit(id, m); if (o) o.textContent = m.cur != null && m.prev != null ? m.cur - m.prev : '-'; }
           tr.querySelector('[data-tot]').innerHTML = `<b>${c.ready ? fmt(c.total) : '-'}</b>`; tr.classList.toggle('warnrow', odd(b));
         };
-        inp.onchange = async () => { const b = cur(); setK(b, inp.dataset.k, inp.value === '' ? null : Number(inp.value)); if (inp.classList.contains('cur')) b.meterDate = meterDate; await save(b); };
+        inp.onchange = async () => { const b = cur(); setK(b, inp.dataset.k, inp.value === '' ? null : Number(inp.value)); if (inp.classList.contains('cur')) b.meterDate = meterDate; await save(b); syncTop(); };
         inp.onkeydown = e => { if (e.key !== 'Enter') return; e.preventDefault();
           const all = [...el.querySelectorAll('input.cur:not(:disabled)')], i = all.indexOf(inp); (all[i + 1] || inp).focus(); all[i + 1]?.select(); };
       });
@@ -588,22 +643,34 @@ export default {
       tr.querySelector('[data-pay]')?.addEventListener('click', () => openPayment(cur(), re));
       tr.querySelector('[data-pdetail]')?.addEventListener('click', () => openPaymentDetail(cur(), re));
     });
+    const readyDrafts = () => rowsFor().filter(b => b.status === 'draft' && M.calcBill(b).ready);
     el.querySelector('#issue').onclick = async () => {
-      if (!await confirmBox(`ออกใบแจ้งหนี้ ${drafts.length} ห้อง ประจำเดือน ${periodLabel(period)}?`, 'ออกบิล')) return;
-      for (const b of rowsFor().filter(b => b.status === 'draft' && M.calcBill(b).ready)) await issue(b);
-      toast(`ออกใบแจ้งหนี้ ${drafts.length} ห้องแล้ว`); re();
+      const list = readyDrafts(), u = mOn ? 'ใบ' : 'ห้อง';
+      if (!await confirmBox(`ออกใบแจ้งหนี้ ${list.length} ${u} ประจำเดือน ${periodLabel(period)}?`, 'ออกบิล')) return;
+      for (const b of list) await issue(b);
+      toast(`ออกใบแจ้งหนี้ ${list.length} ${u}แล้ว`); re();
     };
-    el.querySelector('#printall').onclick = () => printDocs(rowsFor().filter(b => b.status !== 'draft'), b => ({ lang: M.langOf(b) }));
-    el.querySelector('#incsum').onclick = () => printIncomeSummary(period);
+    // พิมพ์ทั้งหมด: มีบิลร่าง → ถามก่อน แล้วออกเลขที่และพิมพ์ในครั้งเดียว (ไม่ส่ง LINE)
+    el.querySelector('#printall').onclick = async () => {
+      const list = readyDrafts(), wait = rowsFor().filter(b => !M.calcBill(b).ready).length;
+      const skip = wait ? ` (อีก ${wait} ใบยังจดมิเตอร์ไม่ครบ จะไม่พิมพ์)` : '';
+      if (list.length) {
+        if (!await confirmBox(`มีใบแจ้งหนี้ที่ยังเป็นร่าง ${list.length} ใบ — ออกเลขที่บิลเดือน ${periodLabel(period)} แล้วพิมพ์ทั้งหมด?${skip} · ไม่ส่ง LINE`, 'ออกบิล + พิมพ์')) return;
+        for (const b of list) await issue(b);
+        re();
+      } else if (skip) toast('พิมพ์เฉพาะใบที่ออกแล้ว' + skip, 4000);
+      printDocs(rowsFor().filter(b => b.status !== 'draft'), b => ({ lang: M.langOf(b) }));
+    };
+    el.querySelector('#incsum').onclick = () => viewIncomeSummary(period);
     el.querySelector('#lineall').onclick = async () => {
       if (!isServerMode()) return toast('ต้องเชื่อม Google และตั้งค่า LINE OA ก่อน (เมนูตั้งค่า)', 4000);
       const list = rowsFor().filter(b => M.calcBill(b).ready && !isCommon(b.room) && M.billState(b) !== 'paid');
       if (!list.length) return toast('ไม่มีบิลที่พร้อมส่ง');
-      if (!await confirmBox(`พิมพ์และส่งบิล ${list.length} ห้องเข้า LINE OA?`, 'พิมพ์ + ส่ง')) return;
+      if (!await confirmBox(`พิมพ์และส่งบิล ${list.length} ${mOn ? 'ใบ' : 'ห้อง'}เข้า LINE OA?`, 'พิมพ์ + ส่ง')) return;
       const issuedList = []; for (const b of list) issuedList.push(await issue(b));
       printDocs(issuedList, b => ({ lang: M.langOf(b) })); await sendLine(issuedList); re();
     };
-    if (mOn) el.querySelector('#form').onclick = () => printMeterForm(rows);
+    if (mOn) el.querySelector('#form').onclick = () => printMeterForm(rowsFor().filter(b => !b.noMeter));
   },
 };
 
@@ -614,7 +681,7 @@ function printMeterForm(rows) {
     <h3 style="margin:0">${esc(p.name)} — แบบฟอร์มจดมิเตอร์น้ำ-ไฟ</h3><p>สำหรับบิลเดือน ${periodLabel(period)} · วันที่จด ....................... ผู้จด .......................</p>
     <table class="rep" style="font-size:13px"><thead><tr><th>ห้อง</th><th>ผู้เช่า</th><th>น้ำ เดิม</th><th style="width:110px">น้ำ ใหม่</th><th>ไฟ เดิม</th><th style="width:110px">ไฟ ใหม่</th><th>หมายเหตุ</th></tr></thead><tbody>
     ${rows.map(b => { const mxW = (b.mx || []).filter(m => m.k === 'w'), mxE = (b.mx || []).filter(m => m.k === 'e'), nm = db.get('tenants', b.tenantId)?.meters || {};
-      return `<tr style="height:30px"><td>${b.room}</td><td>${esc(b.tenantName)}${mxW.length || mxE.length ? ` <small>(${esc([nm.w?.[0], b.selfE ? '' : nm.e?.[0]].filter(Boolean).join(' / '))})</small>` : ''}</td><td>${b.wPrev ?? ''}</td><td></td>${b.selfE ? '<td colspan="2">ขอไฟฟ้าเอง</td>' : `<td>${b.ePrev ?? ''}</td><td></td>`}<td></td></tr>`
+      return `<tr style="height:30px"><td>${b.room}</td><td>${esc(b.tenantName)}${mxW.length || mxE.length ? ` <small>(${esc([nm.w?.[0], b.selfE ? '' : nm.e?.[0]].filter(Boolean).join(' / '))})</small>` : ''}</td>${b.noW ? '<td colspan="2">ไม่จดน้ำ</td>' : `<td>${b.wPrev ?? ''}</td><td></td>`}${b.selfE ? '<td colspan="2">ไม่จดไฟ</td>' : `<td>${b.ePrev ?? ''}</td><td></td>`}<td></td></tr>`
         + Array.from({ length: Math.max(mxW.length, mxE.length) }, (_, i) => `<tr style="height:30px"><td></td><td>↳ ${esc([mxW[i]?.name, mxE[i]?.name].filter(Boolean).join(' / '))}</td><td>${mxW[i]?.prev ?? ''}</td><td></td><td>${mxE[i]?.prev ?? ''}</td><td></td><td></td></tr>`).join(''); }).join('')}
     </tbody></table></div>`);
 }

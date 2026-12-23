@@ -30,6 +30,7 @@ function phaseSummary(bills) {
   const other = bills.filter(b => !L.some(p => p.no === fl(b))); if (other.length) rows.push(row('อื่น ๆ', other));
   return { head: ['เฟส', 'จำนวนบิล', 'ยอดรวม', 'รับแล้ว', 'คงค้าง'], rows, foot: ['รวมทั้งโครงการ', ...[1, 2, 3, 4].map(i => sum(rows, i))], num: [2, 3, 4] };
 }
+const who = b => (M.isUtil(b) ? 'น้ำ-ไฟ · ' : '') + (b.tenantName || '');   // บิลน้ำ-ไฟแยกแถวจากค่าเช่า
 const sum = (rows, i) => rows.reduce((a, r) => a + (Number(r[i]) || 0), 0);
 const otherOf = (b, c) => (Number(b.fridge) || 0) + (Number(b.parking) || 0) + c.other;
 
@@ -43,21 +44,21 @@ function build() {
       rows, foot: ['', 'รวม', `${rows.length} ราย`, '', '', '', `ปัจจุบัน ${list.filter(t => t.active).length}`, '', '', '', ''], num: [7, 8] };
   }
   if (kind === 'income') {
-    const bs = M.billsOf(period).filter(b => b.status !== 'draft').sort((a, b) => a.room.localeCompare(b.room));
-    const rows = bs.map((b, i) => { const c = M.calcBill(b); return [i + 1, b.room, b.tenantName, b.rent, c.water, c.elec, b.phone || 0, otherOf(b, c), c.total, c.paid]; });
+    const bs = M.billsOf(period).filter(b => b.status !== 'draft').sort((a, b) => a.room.localeCompare(b.room) || M.isUtil(a) - M.isUtil(b));
+    const rows = bs.map((b, i) => { const c = M.calcBill(b); return [i + 1, b.room, who(b), b.rent, c.water, c.elec, b.phone || 0, otherOf(b, c), c.total, c.paid]; });
     return { subtitle: periodLabel(period), head: ['No.', 'ห้อง', 'ผู้เช่า', 'ค่าเช่า', 'ค่าน้ำ', 'ค่าไฟ', 'ค่าโทรศัพท์', 'อื่นๆ', 'รวม', 'รับแล้ว'], phases: phaseSummary(bs),
       rows, foot: ['', 'รวมทั้งหมด', '', ...[3, 4, 5, 6, 7, 8, 9].map(i => sum(rows, i))], num: [3, 4, 5, 6, 7, 8, 9] };
   }
   if (kind === 'unpaid' || kind === 'partial') {
     const bs = issuedBills().filter(b => b.period <= period).filter(b => { const s = M.billState(b); return kind === 'partial' ? s === 'partial' : ['due', 'late', 'partial'].includes(s); })
-      .sort((a, b) => a.room.localeCompare(b.room) || a.period.localeCompare(b.period));
-    const rows = bs.map((b, i) => { const c = M.calcBill(b); return [i + 1, b.room, b.tenantName, periodLabel(b.period, true), b.invoiceNo || '', c.total, c.paid, c.balance, M.BILL_TXT[M.billState(b)][0]]; });
+      .sort((a, b) => a.room.localeCompare(b.room) || a.period.localeCompare(b.period) || M.isUtil(a) - M.isUtil(b));
+    const rows = bs.map((b, i) => { const c = M.calcBill(b); return [i + 1, b.room, who(b), periodLabel(b.period, true), b.invoiceNo || '', c.total, c.paid, c.balance, M.BILL_TXT[M.billState(b)][0]]; });
     return { phases: phaseSummary(bs), subtitle: `ถึง ${periodLabel(period)}`, head: ['No.', 'ห้อง', 'ผู้เช่า', 'เดือน', 'เลขที่', 'ยอดบิล', 'ชำระแล้ว', 'คงค้าง', 'สถานะ'],
       rows, foot: ['', 'รวม', '', '', '', sum(rows, 5), sum(rows, 6), sum(rows, 7), ''], num: [5, 6, 7] };
   }
   if (kind === 'daily') {
     const rows = [];
-    issuedBills().forEach(b => (b.payments || []).forEach(p => { if (p.date && p.date >= from && p.date <= to) rows.push([p.date, b.room, b.tenantName, periodLabel(b.period, true), p.receiptNo || '', p.method || '', Number(p.amount) || 0]); }));
+    issuedBills().forEach(b => (b.payments || []).forEach(p => { if (p.date && p.date >= from && p.date <= to) rows.push([p.date, b.room, who(b), periodLabel(b.period, true), p.receiptNo || '', p.method || '', Number(p.amount) || 0]); }));
     rows.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
     rows.forEach(r => r[0] = thDate(r[0]));
     return { subtitle: `${thDate(from)} – ${thDate(to)}`, head: ['วันที่', 'ห้อง', 'ผู้เช่า', 'บิลเดือน', 'ใบเสร็จ', 'ช่องทาง', 'จำนวนเงิน'],
@@ -74,7 +75,7 @@ function build() {
     const rows = Array.from({ length: 12 }, (_, i) => {
       const p = `${year}-${String(i + 1).padStart(2, '0')}`, bs = M.billsOf(p).filter(b => b.status !== 'draft');
       const t = [0, 0, 0, 0, 0, 0]; bs.forEach(b => { const c = M.calcBill(b); t[0] += +b.rent || 0; t[1] += c.water; t[2] += c.elec; t[3] += otherOf(b, c) + (+b.phone || 0); t[4] += c.total; t[5] += c.paid; });
-      return [periodLabel(p), bs.length, ...t];
+      return [periodLabel(p), new Set(bs.map(b => b.room)).size, ...t];
     }).filter(r => r[1]);
     return { subtitle: `ปี ${year + 543}`, head: ['เดือน', 'จำนวนห้อง', 'ค่าเช่า', 'ค่าน้ำ', 'ค่าไฟ', 'อื่นๆ', 'รวม', 'รับแล้ว'],
       rows, foot: ['รวม', '', ...[2, 3, 4, 5, 6, 7].map(i => sum(rows, i))], num: [2, 3, 4, 5, 6, 7] };

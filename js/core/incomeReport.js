@@ -5,8 +5,8 @@ import * as db from './db.js';
 import { phaseName, current as phaseNow } from './phase.js';
 import * as M from './model.js';
 import { current } from './auth.js';
-import { esc, periodLabel, shiftPeriod, thDate } from './ui.js';
-import { printInFrame } from './printframe.js';
+import { esc, periodLabel, shiftPeriod, thDate, openModal, closeModal } from './ui.js';
+import { printInFrame, fillFrame } from './printframe.js';
 import { asset } from './docs.js';
 
 const SARABUN = 'https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap';
@@ -20,18 +20,16 @@ const TAG = { paid: ['paid', 'check', 'ชำระแล้ว'], due: ['due', 
 // ---------- ข้อมูล ----------
 // ห้องที่ควรมีบิลในเดือนนั้น: ห้องที่มีผู้เช่า + ห้องชนิดพิเศษ + ห้องที่มีบิลอยู่แล้ว (เหมือนหน้าออกบิล)
 export function incomeData(period) {
-  const expected = M.rooms().filter(r => db.get('bills', M.billId(period, r.id)) || (!M.isJoinedRoom(r.id) && (r.kind !== 'room' || M.tenantOf(r.id))));
+  const expected = M.billSlots(period).map(s => ({ ...s, id: M.billId(period, s.room.id, s.kind) }));   // 1 รายการ = 1 ใบ (ค่าเช่า / น้ำ-ไฟ)
   const issued = M.billsOf(period).filter(b => b.status !== 'draft');
   const rows = [], internal = [], unbilled = [];
-  let metered = 0;
-  for (const r of expected) {
-    const b = db.get('bills', M.billId(period, r.id));
-    if (b && (b.status !== 'draft' || M.calcBill(b).ready)) metered++;
-    if (!b || b.status === 'draft') unbilled.push({ room: r.id, tenantName: b?.tenantName || M.tenantOf(r.id)?.name || r.label || '', metered: !!b && M.calcBill(b).ready });
+  for (const { room: r, kind, id } of expected) {
+    const b = db.get('bills', id);
+    if (!b || b.status === 'draft') unbilled.push({ room: r.id, util: kind === 'util', tenantName: b?.tenantName || M.tenantOf(r.id)?.name || r.label || '', metered: kind !== 'util' || (!!b && M.calcBill(b).ready) });
   }
   // บิลที่ออกแล้วแต่ห้องไม่อยู่ในรายการ (เช่น ผู้เช่าย้ายออกไปแล้ว) ก็ต้องนับด้วย
-  issued.forEach(b => { if (!expected.some(r => r.id === b.room)) metered++; });
-  for (const b of issued.sort((a, c) => a.room.localeCompare(c.room))) {
+  const extra = issued.filter(b => !expected.some(s => s.id === b.id)).length;
+  for (const b of issued.sort((a, c) => a.room.localeCompare(c.room) || M.isUtil(a) - M.isUtil(c))) {
     const c = M.calcBill(b), s = M.billState(b);
     const row = { b, c, s, other: (Number(b.fridge) || 0) + (Number(b.parking) || 0) + c.other, phone: Number(b.phone) || 0 };
     (s === 'internal' ? internal : rows).push(row);
@@ -40,7 +38,7 @@ export function incomeData(period) {
   rows.forEach(x => { t.rent += Number(x.b.rent) || 0; t.wu += x.c.wu || 0; t.water += x.c.water; t.eu += x.c.eu || 0; t.elec += x.c.elec; t.phone += x.phone; t.other += x.other; t.total += x.c.total; t.paid += x.c.paid; });
   const paidRows = rows.filter(x => x.s === 'paid'), dueRows = rows.filter(x => x.s !== 'paid');
   const outstanding = dueRows.reduce((a, x) => a + Math.max(0, x.c.balance), 0);
-  return { period, rows, internal, unbilled, totals: t, paidRows, dueRows, outstanding, metered, expected: expected.length + issued.filter(b => !expected.some(r => r.id === b.room)).length };
+  return { period, rows, internal, unbilled, totals: t, paidRows, dueRows, outstanding, issued: issued.length, expected: expected.length + extra, hasUtil: expected.some(s => s.kind === 'util') || issued.some(b => !b.noMeter) };
 }
 
 // ---------- ไอคอน (เส้นแบบ Lucide) ----------
@@ -169,7 +167,7 @@ table.ir-mini{width:100%;border-collapse:collapse}
 @media screen{body{background:#e5e9f0}.ir-page{margin:14px auto;box-shadow:0 2px 12px rgba(15,23,42,.12)}}
 `;
 
-const COLS = `<colgroup><col style="width:8.5mm"><col><col style="width:13mm"><col style="width:12.5mm"><col style="width:8mm"><col style="width:11mm">
+const COLS = `<colgroup><col style="width:8.5mm"><col><col style="width:16.5mm"><col style="width:12.5mm"><col style="width:8mm"><col style="width:11mm">
 <col style="width:9mm"><col style="width:12mm"><col style="width:10mm"><col style="width:10mm"><col style="width:13.5mm"><col style="width:13.5mm"><col style="width:19.5mm"><col style="width:14.5mm"></colgroup>`;
 // แถวบน = ไอคอน (กึ่งกลางคอลัมน์; น้ำ/ไฟ กึ่งกลางระหว่าง 2 คอลัมน์) · แถวล่าง = ชื่อคอลัมน์
 const HI = (n, k) => I(n, 'hi', `color:${C[k][0]}`);
@@ -186,18 +184,18 @@ function rowHtml(x) {
   const { b, c, s } = x, dim = s === 'internal';
   const [cls, ic, txt] = TAG[s] || ['muted', 'dash', (M.BILL_TXT[s] || [''])[0]];
   const unit = v => (v ?? '') === '' ? '<span class="z">–</span>' : n0(v);
-  return `<tr class="${dim ? 'dim' : ''}"><td class="rm">${esc(b.room)}</td><td class="l" title="${esc(b.tenantName)}">${esc(b.tenantName || '')}</td>
+  return `<tr class="${dim ? 'dim' : ''}"><td class="rm">${esc(b.room)}</td><td class="l" title="${esc(b.tenantName)}">${M.isUtil(b) ? '<b>น้ำ-ไฟ</b> · ' : ''}${esc(b.tenantName || '')}</td>
 <td style="color:var(--ink3)">${esc(dim ? '–' : (b.invoiceNo || '–'))}</td><td>${amt(b.rent)}</td>
 <td class="cw cu">${unit(c.wu)}</td><td class="cw">${amt(c.water)}</td><td class="ce cu">${unit(c.eu)}</td><td class="ce">${amt(c.elec)}</td>
 <td>${amt(x.phone)}</td><td>${amt(x.other)}</td><td class="tot ct">${n0(c.total)}</td><td>${dim ? '' : amt(c.paid)}</td>
 <td class="c"><span class="ir-tag ${cls}">${I(ic)}${txt}</span></td><td class="dt">${c.paid > 0 && !dim ? shortDate(lastPayDate(b)) : ''}</td></tr>`;
 }
-const unbilledHtml = u => `<tr class="dim"><td class="rm">${esc(u.room)}</td><td class="l">${esc(u.tenantName)}</td>${'<td>–</td>'.repeat(10)}
+const unbilledHtml = u => `<tr class="dim"><td class="rm">${esc(u.room)}</td><td class="l">${u.util ? '<b>น้ำ-ไฟ</b> · ' : ''}${esc(u.tenantName)}</td>${'<td>–</td>'.repeat(10)}
 <td class="c"><span class="ir-tag muted">${I('dash')}ยังไม่ออกบิล</span></td><td></td></tr>`;
 
 function tailHtml(d) {
   const t = d.totals, pctN = v => (t.total ? v / t.total * 100 : 0), pct = v => (t.total ? pctN(v).toFixed(1) + '%' : '-');
-  const foot = `<tfoot><tr><td colspan="3" class="lbl">รวมทั้งสิ้น (${d.rows.length} ห้องที่ออกบิล)</td>
+  const foot = `<tfoot><tr><td colspan="3" class="lbl">รวมทั้งสิ้น (${d.rows.length} บิลที่ออกแล้ว)</td>
 <td>${n0(t.rent)}</td><td class="cw cu">${n0(t.wu)}</td><td class="cw">${n0(t.water)}</td><td class="ce cu">${n0(t.eu)}</td><td class="ce">${n0(t.elec)}</td>
 <td>${n0(t.phone)}</td><td>${n0(t.other)}</td><td class="ir-grand ct">${n0(t.total)}</td><td style="color:var(--ok)">${n0(t.paid)}</td><td colspan="2"></td></tr></tfoot>`;
   const mu = s => ` <span class="mu">${s}</span>`;
@@ -206,7 +204,9 @@ function tailHtml(d) {
   const sum = t.paid + d.outstanding, paidPct = sum ? t.paid / sum * 100 : 0;
   const notes = [];
   d.internal.forEach(x => notes.push(`ห้อง ${esc(x.b.room)} (ส่วนกลาง) ใช้น้ำ/ไฟ ฿${n0(x.c.total)} — แสดงไว้เพื่ออ้างอิง ไม่นับรวมเป็นรายได้`));
-  if (d.unbilled.length) notes.push(`ห้อง ${d.unbilled.map(u => esc(u.room)).join(', ')} ${d.unbilled.every(u => u.metered) ? 'จดมิเตอร์แล้ว แต่ยังไม่ออกบิล' : 'ยังไม่จดมิเตอร์/ออกบิล'}`);
+  const nm = u => esc(u.room) + (u.util ? ' (น้ำ-ไฟ)' : ''), wait = d.unbilled.filter(u => u.metered), noRead = d.unbilled.filter(u => !u.metered);
+  if (wait.length) notes.push(`ยังไม่ออกบิล: ${wait.map(nm).join(', ')} — ไม่รวมในยอดข้างต้น`);
+  if (noRead.length) notes.push(`ยังไม่จดมิเตอร์/ออกบิล: ${noRead.map(nm).join(', ')}`);
   const body = `<div class="ir-sumgrid">
  <div class="ir-box"><div class="ir-bt">${I('pie')}สรุปรายได้แยกตามประเภท</div>
   <div class="ir-stack">${cats.map(c => `<i style="width:${pctN(c[3]).toFixed(2)}%;background:${C[c[2]][0]}"></i>`).join('')}</div>
@@ -215,11 +215,11 @@ function tailHtml(d) {
  <div class="ir-box"><div class="ir-bt">${I('wallet')}สรุปการรับชำระ</div>
   <div class="ir-stack"><i style="width:${paidPct.toFixed(2)}%;background:var(--ok)"></i><i style="flex:1;background:var(--bad);opacity:${d.outstanding ? .75 : 0}"></i></div>
   <table class="ir-mini">
-   <tr><td><span class="cat"><span class="dot" style="${tint('ok')}">${I('check')}</span>รับชำระแล้ว</span></td><td class="r mu">${d.paidRows.length} ห้องชำระครบ</td><td class="r num">${n0(t.paid)}</td></tr>
-   <tr><td><span class="cat"><span class="dot" style="${tint('bad')}">${I('alert')}</span>ค้างชำระ</span></td><td class="r mu">${d.dueRows.length} ห้อง</td><td class="r num" style="color:var(--bad)">${n0(d.outstanding)}</td></tr>
-   <tr class="tt"><td>รวม</td><td class="r mu">${d.rows.length} ห้อง</td><td class="r num">${n0(sum)}</td></tr></table>
+   <tr><td><span class="cat"><span class="dot" style="${tint('ok')}">${I('check')}</span>รับชำระแล้ว</span></td><td class="r mu">${d.paidRows.length} บิลชำระครบ</td><td class="r num">${n0(t.paid)}</td></tr>
+   <tr><td><span class="cat"><span class="dot" style="${tint('bad')}">${I('alert')}</span>ค้างชำระ</span></td><td class="r mu">${d.dueRows.length} บิล</td><td class="r num" style="color:var(--bad)">${n0(d.outstanding)}</td></tr>
+   <tr class="tt"><td>รวม</td><td class="r mu">${d.rows.length} บิล</td><td class="r num">${n0(sum)}</td></tr></table>
   <div class="ir-bt" style="margin:3mm 0 1mm;font-size:8.5pt">${I('search')}ห้องที่ต้องติดตาม</div>
-  <div class="ir-duelist">${d.dueRows.map(x => `<span class="${x.s === 'partial' ? 'p' : ''}">${esc(x.b.room)} · ${n0(x.c.balance)}</span>`).join('') || '<span class="none">ไม่มี — รับชำระครบทุกห้อง</span>'}</div></div>
+  <div class="ir-duelist">${d.dueRows.map(x => `<span class="${x.s === 'partial' ? 'p' : ''}">${esc(x.b.room)}${M.isUtil(x.b) ? ' น้ำ-ไฟ' : ''} · ${n0(x.c.balance)}</span>`).join('') || '<span class="none">ไม่มี — รับชำระครบทุกห้อง</span>'}</div></div>
 </div>
 ${notes.length ? `<div class="ir-note">${I('info')}<div>${notes.join(' · ')}</div></div>` : ''}`;
   return { foot, body };
@@ -232,15 +232,15 @@ function headerFull(d, logo) {
   return `<div class="ir-hd"><div class="ir-biz">${logo ? `<img class="ir-logo" src="${logo}" alt="">` : ''}
   <div><div class="ir-bizname">${esc(p.name)}${phaseNow() ? ' · ' + esc(phaseName(phaseNow())) : ''}</div>${sub ? `<div class="ir-bizsub">${sub}</div>` : ''}</div></div>
   <div class="ir-ttl"><div class="ir-t1">สรุปรายได้ประจำเดือน</div><div class="ir-t2">${I('cal')}${periodLabel(per)}</div></div></div>
-<div class="ir-meta"><span>${I('receipt')}รอบบิล: ค่าเช่า ${periodLabel(per, true)} + น้ำ/ไฟ ที่จดปลาย ${periodLabel(shiftPeriod(per, -1), true)}</span>
+<div class="ir-meta"><span>${I('receipt')}รอบบิล: ค่าเช่า ${periodLabel(per, true)}${d.hasUtil ? ` + น้ำ/ไฟ ที่จดปลาย ${periodLabel(shiftPeriod(per, -1), true)}` : ''}</span>
   <span>${I('clock')}ครบกำหนดชำระ ${thDate(M.dueDate(per))}</span>
-  <span>${I('drop', '', `color:${C.water[0]}`)}น้ำ ${n0(r.water)} บ./หน่วย</span><span>${I('zap', '', `color:${C.elec[0]}`)}ไฟ ${n0(r.elec)} บ./หน่วย</span></div>
+  ${d.hasUtil ? `<span>${I('drop', '', `color:${C.water[0]}`)}น้ำ ${n0(r.water)} บ./หน่วย</span><span>${I('zap', '', `color:${C.elec[0]}`)}ไฟ ${n0(r.elec)} บ./หน่วย (อัตรามาตรฐาน)</span>` : ''}</div>
 <div class="ir-kpis">
-  <div class="ir-k"><div class="ir-kicon" style="${tint('brand')}">${I('receipt')}</div><div><div class="ir-kl">ยอดเรียกเก็บรวม</div><div class="ir-kv num">฿${n0(t.total)}</div><div class="ir-ks">${d.rows.length} ห้องที่ออกบิล</div></div></div>
+  <div class="ir-k"><div class="ir-kicon" style="${tint('brand')}">${I('receipt')}</div><div><div class="ir-kl">ยอดเรียกเก็บรวม</div><div class="ir-kv num">฿${n0(t.total)}</div><div class="ir-ks">${d.rows.length} บิลที่ออกแล้ว</div></div></div>
   <div class="ir-k"><div class="ir-kicon" style="${tint('ok')}">${I('check')}</div><div style="flex:1"><div class="ir-kl">รับชำระแล้ว</div><div class="ir-kv num" style="color:var(--ok)">฿${n0(t.paid)}</div>
-    <div class="ir-ks">${d.paidRows.length}/${d.rows.length} ห้อง · ${paidPct.toFixed(0)}%</div><div class="ir-bar"><i style="width:${paidPct.toFixed(1)}%"></i></div></div></div>
-  <div class="ir-k"><div class="ir-kicon" style="${tint('bad')}">${I('alert')}</div><div><div class="ir-kl">ค้างชำระ</div><div class="ir-kv num" style="color:var(--bad)">฿${n0(d.outstanding)}</div><div class="ir-ks">${d.dueRows.length} ห้อง</div></div></div>
-  <div class="ir-k"><div class="ir-kicon" style="${tint('rent')}">${I('gauge')}</div><div><div class="ir-kl">จดมิเตอร์ / ออกบิล</div><div class="ir-kv">${d.rows.length} <span style="font-size:9pt;font-weight:500;color:var(--ink3)">ห้อง</span></div><div class="ir-ks">จดแล้ว ${d.metered}/${d.expected} · รอออก ${d.unbilled.length}</div></div></div>
+    <div class="ir-ks">${d.paidRows.length}/${d.rows.length} บิล · ${paidPct.toFixed(0)}%</div><div class="ir-bar"><i style="width:${paidPct.toFixed(1)}%"></i></div></div></div>
+  <div class="ir-k"><div class="ir-kicon" style="${tint('bad')}">${I('alert')}</div><div><div class="ir-kl">ค้างชำระ</div><div class="ir-kv num" style="color:var(--bad)">฿${n0(d.outstanding)}</div><div class="ir-ks">${d.dueRows.length} บิล</div></div></div>
+  <div class="ir-k"><div class="ir-kicon" style="${tint('rent')}">${I('gauge')}</div><div><div class="ir-kl">ออกบิลแล้ว</div><div class="ir-kv">${d.issued}/${d.expected} <span style="font-size:9pt;font-weight:500;color:var(--ink3)">บิล</span></div><div class="ir-ks">รอออก ${d.unbilled.length} บิล</div></div></div>
 </div>`;
 }
 const headerSmall = d => `<div class="ir-hd small"><div class="ir-biz"><div class="ir-kicon" style="${tint('brand')}">${I('bldg')}</div><div class="ir-bizname">${esc(M.property().name)}</div></div>
@@ -292,6 +292,28 @@ function paginate(doc, d, parts) {
 }
 
 export async function printIncomeSummary(period) {
+  const { html, prepare } = await incomeDoc(period);
+  return printInFrame(html, prepare);
+}
+
+// ดูใบสรุปรายได้บนจอ (หน้าตาเดียวกับที่พิมพ์) → กดพิมพ์จากหน้าต่างนี้
+export async function viewIncomeSummary(period) {
+  const box = openModal(`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px"><h3 style="margin:0;padding:0">สรุปรายได้ ${periodLabel(period)}</h3>
+    <div class="toolbar"><button class="btn pri" id="iv-print">🖨️ พิมพ์</button><button class="btn" id="iv-x">ปิด</button></div></div>
+    <iframe id="iv-f" title="สรุปรายได้" style="width:100%;height:74vh;border:1px solid var(--line);border-radius:8px;background:#e5e9f0"></iframe>`, { wide: true });
+  box.style.maxWidth = '880px'; box.style.width = '100%';
+  box.querySelector('.modal-print').hidden = true;   // ปุ่มพิมพ์ป๊อปอัปทั่วไปพิมพ์เนื้อหาในกรอบไม่ได้ ใช้ปุ่ม "พิมพ์" แทน
+  box.querySelector('#iv-x').onclick = closeModal;
+  box.querySelector('#iv-print').onclick = () => printIncomeSummary(period);
+  const { html, prepare } = await incomeDoc(period), f = box.querySelector('#iv-f');
+  if (!f.isConnected) return;
+  const d = await fillFrame(f, html, prepare);
+  // จอแคบกว่ากระดาษ A4 (มือถือ) → ย่อให้เห็นเต็มความกว้าง
+  const root = d.getElementById('ir-root'), z = Math.min(1, (f.clientWidth - 18) / 800);
+  if (root && z < 1) root.style.zoom = z;
+}
+
+async function incomeDoc(period) {
   const d = incomeData(period);
   const [logo, sign] = await Promise.all([asset('brand'), asset('sign')]);
   const now = new Date(), u = current();
@@ -307,5 +329,5 @@ export async function printIncomeSummary(period) {
   // ฟอนต์ Sarabun ต้องโหลดก่อนวัดความสูง — ใส่ข้อความตัวอย่างไว้ให้เบราว์เซอร์โหลดฟอนต์ แล้วลบทิ้งตอนแบ่งหน้า
   const html = `<link href="${SARABUN}" rel="stylesheet"><style>${CSS}</style>${SPRITE}
 <div id="ir-root"><div id="ir-src" style="font-family:Sarabun;font-weight:400;position:absolute;opacity:0">ก0<b>ก0</b><span style="font-weight:600">ก0</span><span style="font-weight:500">ก0</span></div></div>`;
-  return printInFrame(html, doc => paginate(doc, d, parts));
+  return { html, prepare: doc => paginate(doc, d, parts) };
 }

@@ -9,6 +9,14 @@ export const rates = () => ({ water: 15, elec: 6, dueDay: 5, parkingFee: 300, fr
   minOn: true, minWaterUnits: 1, minWaterAmount: 15, minElecUnits: 1, minElecAmount: 6, meterOn: SITE.features?.meter !== false, ...(db.get('settings', 'rates') || {}) });
 // จดมิเตอร์น้ำ/ไฟและเก็บค่าน้ำค่าไฟในบิลหรือไม่ (ตั้งค่า > อัตราค่าบริการ) — ปิด = ผู้เช่าชำระกับการไฟฟ้า/ประปาเอง บิลมีแต่ค่าเช่าและรายการอื่น
 export const meterOn = () => rates().meterOn !== false;
+// จดมิเตอร์เป็นรายผู้เช่า: t.utilW / t.utilE (ติ๊กในหน้าผู้เช่า) · ยังไม่เคยเลือก = ใช้ค่าเริ่มต้นใน ตั้งค่า > อัตราค่าบริการ
+export const tenantMeter = t => ({ w: t?.utilW ?? meterOn(), e: t?.utilE ?? (meterOn() && !t?.selfElec) });
+export const anyMeter = () => meterOn() || db.all('tenants').some(t => t.active && (tenantMeter(t).w || tenantMeter(t).e));
+// ชนิดบิล: 'rent' = ค่าเช่าและรายการอื่น · 'util' = ค่าน้ำ-ค่าไฟ (คนละใบ เลขที่ชุด U / ใบเสร็จ UR) · ไม่มี kind = บิลเดิมก่อนแยกใบ (หน้าตาเอกสารคงเดิม)
+export const isUtil = b => b?.kind === 'util';
+export const utilName = (b, en = false) => b.noW ? (en ? 'Electricity' : 'ค่าไฟฟ้า') : b.selfE ? (en ? 'Water' : 'ค่าน้ำประปา') : (en ? 'Water & Electricity' : 'ค่าน้ำ-ค่าไฟ');
+export const kindName = (b, en = false) => isUtil(b) ? utilName(b, en) : b?.kind === 'rent' ? (en ? 'Rental' : 'ค่าเช่า') : '';
+export const receiptPrefix = b => isUtil(b) ? 'UR' : 'R';
 // SITE.company = ค่าตั้งต้นของบริษัทผู้ให้เช่า (ชื่อ เลขภาษี ที่อยู่ บัญชี) — ค่าที่บันทึกใน ตั้งค่า > ข้อมูลโครงการ ทับค่านี้
 export const property = () => ({ name: SITE.name, nameEn: SITE.nameEn || SITE.name, ...(SITE.company || {}), ...(db.get('settings', 'property') || {}) });
 
@@ -30,7 +38,22 @@ export const lineName = roomId => { const t = tenantOf(roomId); return `${roomId
 export const lineLinkOf = roomId => db.all('lineLinks').find(l => l.room === roomId && l.active !== false) || null;
 export const langOf = b => (b.lang || db.get('tenants', b.tenantId)?.lang || tenantOf(b.room)?.lang || 'th');
 
-export const billId = (period, room) => `${period}-${room}`;
+export const billId = (period, room, kind = 'rent') => `${period}-${room}${kind === 'util' ? '-U' : ''}`;
+// บิลอีกใบของคลัง/เดือนเดียวกัน (ค่าเช่า ↔ น้ำ-ไฟ) ของผู้เช่ารายเดียวกัน
+export const siblingOf = b => { const s = db.get('bills', billId(b.period, b.room, isUtil(b) ? 'rent' : 'util')); return s && (s.tenantId || '') === (b.tenantId || '') ? s : null; };
+// บิลที่ควรมีในเดือนนั้น [{ room, kind }] — ใช้ทั้งหน้าออกบิลและใบสรุปรายได้
+// ค่าเช่า: ห้องที่มีผู้เช่า + ห้องชนิดพิเศษ + ห้องที่มีบิลอยู่แล้ว (คลังร่วมในสัญญาเดียวกันไม่มีบิลแยก)
+// น้ำ-ไฟ: ผู้เช่าที่จดมิเตอร์ + ที่ออกบิลไปแล้ว · เดือนที่มีบิลแบบรวมใบเดิม (มีเลขมิเตอร์ในบิลค่าเช่า) ไม่ออกซ้ำ
+export function billSlots(period) {
+  const out = [];
+  for (const r of rooms()) {
+    const rb = db.get('bills', billId(period, r.id)), ub = db.get('bills', billId(period, r.id, 'util')), t = tenantOf(r.id);
+    const own = !isJoinedRoom(r.id) && (r.kind !== 'room' || t), m = tenantMeter(t);
+    if (rb || own) out.push({ room: r, kind: 'rent' });
+    if ((ub && ub.status !== 'draft') || (own && (m.w || m.e) && !(rb && !rb.noMeter))) out.push({ room: r, kind: 'util' });
+  }
+  return out;
+}
 export const billsOf = period => db.all('bills').filter(b => b.period === period);
 export const periods = () => [...new Set(db.all('bills').map(b => b.period))].sort().reverse();
 export const latestPeriod = () => periods()[0] || null;
@@ -39,10 +62,10 @@ export const latestPeriod = () => periods()[0] || null;
 // เลขมิเตอร์ทั้งหมดของห้อง: จากบิล (วันที่จด) และจากการย้ายออก (จดตอนผู้เช่าออก) — เรียงจากใหม่ไปเก่า
 export function readings(roomId, before = '9999-12-31') {
   const list = [];
-  for (const b of db.all('bills')) if (b.room === roomId && b.wCur != null && (b.eCur != null || b.selfE))   // selfE = ผู้เช่าขอไฟฟ้าเอง ไม่มีเลขไฟ
-    list.push({ w: b.wCur, e: b.eCur ?? null, date: b.meterDate || `${shiftP(b.period, -1)}-25`, from: 'bill', period: b.period });
-  for (const t of db.all('tenants')) if (t.room === roomId && !t.active && t.moveOutMeter?.w != null)
-    list.push({ w: t.moveOutMeter.w, e: t.moveOutMeter.e, date: t.moveOut, from: 'moveout', tenant: t.name });
+  for (const b of db.all('bills')) if (b.room === roomId && !(b.noW && b.selfE) && (b.wCur != null || b.noW) && (b.eCur != null || b.selfE))   // selfE = ผู้เช่าขอไฟฟ้าเอง ไม่มีเลขไฟ · noW = ไม่จดมิเตอร์น้ำ
+    list.push({ w: b.wCur ?? null, e: b.eCur ?? null, skipW: !!b.noW, skipE: isUtil(b) && !!b.selfE, date: b.meterDate || `${shiftP(b.period, -1)}-25`, from: 'bill', period: b.period });
+  for (const t of db.all('tenants')) if (t.room === roomId && !t.active && (t.moveOutMeter?.w != null || t.moveOutMeter?.e != null))
+    list.push({ w: t.moveOutMeter.w ?? null, e: t.moveOutMeter.e ?? null, skipW: t.moveOutMeter.w == null, skipE: t.moveOutMeter.e == null, date: t.moveOut, from: 'moveout', tenant: t.name });
   return list.filter(r => r.date < before).sort((a, b) => b.date.localeCompare(a.date) || (a.from === 'moveout' ? -1 : 1));
 }
 const shiftP = (p, n) => { const [y, m] = p.split('-').map(Number), d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
@@ -51,8 +74,9 @@ const shiftP = (p, n) => { const [y, m] = p.split('-').map(Number), d = new Date
 // (ถ้ามีผู้เช่าย้ายออกหลังจดมิเตอร์ครั้งล่าสุด ผู้เช่าใหม่จะเริ่มนับจากเลขตอนย้ายออก)
 export function prevMeters(roomId, period) {
   const bills = db.all('bills').filter(x => x.room === roomId && x.period < period);
-  const r = readings(roomId, `${period}-01`).find(x => x.from === 'moveout' || bills.some(b => b.period === x.period));
-  return r ? { w: r.w, e: r.e, from: r.from === 'moveout' ? 'ย้ายออก ' + r.date : r.period } : { w: null, e: null, from: null };
+  const list = readings(roomId, `${period}-01`).filter(x => x.from === 'moveout' || bills.some(b => b.period === x.period)), r = list[0];
+  // เดือนที่จดแค่น้ำหรือแค่ไฟ: อีกชนิดใช้เลขล่าสุดที่เคยจด
+  return r ? { w: list.find(x => !x.skipW)?.w ?? null, e: list.find(x => !x.skipE)?.e ?? null, from: r.from === 'moveout' ? 'ย้ายออก ' + r.date : r.period } : { w: null, e: null, from: null };
 }
 
 // ค่าน้ำ/ไฟ พร้อมขั้นต่ำ: ใช้น้อยกว่าขั้นต่ำ (ค่าเริ่มต้น 1 หน่วย รวมกรณีไม่ได้ใช้เลย) คิดเท่าขั้นต่ำ × อัตราตามสัญญา — ยกเว้นห้องที่ตั้ง noMin
@@ -74,7 +98,7 @@ function tierW(units, rate, t) { return units <= Number(t.wUnits) ? { amount: Nu
 function tierE(units, rate, t) { return units >= 0 && units < t.eTable.length ? { amount: Number(t.eTable[units]) || 0, billed: units, min: false, tier: true } : { amount: units * rate, billed: units, min: false }; }
 export function calcBill(b) {
   const r = rates(), room = db.get('rooms', b.room);
-  const wu = b.noMeter ? null : unitsOf(b, 'w');   // noMeter = บิลที่ออกตอนปิดการจดมิเตอร์ ไม่มีค่าน้ำ/ไฟ
+  const wu = b.noMeter || b.noW ? null : unitsOf(b, 'w');   // noMeter = บิลที่ออกตอนปิดการจดมิเตอร์ ไม่มีค่าน้ำ/ไฟ
   const eu = b.selfE || b.noMeter ? null : unitsOf(b, 'e');
   const applyMin = r.minOn && !room?.noMin, T = b.tier || null;
   const wx = T && wu != null && T.wUnits !== '' && T.wUnits != null ? tierW(wu, Number(b.wRate) || 0, T) : utility(wu, Number(b.wRate) || 0, minUnits('w'), applyMin);
@@ -87,7 +111,7 @@ export function calcBill(b) {
   const other = items.reduce((a, o) => a + o.amount, 0);
   const total = round((Number(b.rent) || 0) + water + elec + (Number(b.fridge) || 0) + (Number(b.parking) || 0) + (Number(b.phone) || 0) + other);
   const paid = round((b.payments || []).reduce((a, p) => a + (Number(p.amount) || 0) + (Number(p.wht) || 0), 0));   // ภาษีหัก ณ ที่จ่ายถือเป็นยอดที่ชำระแล้ว
-  return { wu, eu, water: round(water), elec: round(elec), items, other, total, paid, balance: round(total - paid), ready: !!b.noMeter || (wu != null && (eu != null || !!b.selfE)),
+  return { wu, eu, water: round(water), elec: round(elec), items, other, total, paid, balance: round(total - paid), ready: !!b.noMeter || ((wu != null || !!b.noW) && (eu != null || !!b.selfE)),
     wMin: !legacyW && wx.min, eMin: !legacyE && ex.min, wBilled: wx.billed, eBilled: ex.billed, wTier: !!wx.tier, eTier: !!ex.tier };
 }
 const round = n => Math.round(n * 100) / 100;
@@ -114,11 +138,11 @@ export function billLines(b, lang = langOf(b)) {
 
 export function dueDate(period) { return `${period}-${String(rates().dueDay || 5).padStart(2, '0')}`; }
 
-// เลขที่ใบแจ้งหนี้แบบเดิม: ปปดด-ลำดับ เช่น 6910-5 (ลำดับต่อเดือน)
+// เลขที่ใบแจ้งหนี้แบบเดิม: ปปดด-ลำดับ เช่น 6910-5 (ลำดับต่อเดือน) · น้ำ-ไฟใช้ชุดแยก U6910-1 · ใบเสร็จ R6910-1 / UR6910-1
 export function nextInvoiceNo(period, prefix = '') {
   const [y, m] = period.split('-'), head = prefix + String(+y + 543).slice(2) + m + '-';
   // ใบแจ้งหนี้: เลขอยู่ที่บิล / ใบเสร็จ (prefix R): เลขอยู่ที่รายการชำระแต่ละครั้ง
-  const nums = prefix
+  const nums = prefix && prefix !== 'U'
     ? db.all('bills', { withDeleted: true, full: true }).flatMap(b => (b.payments || []).map(p => p.receiptNo))
     : db.all('bills', { withDeleted: true, full: true }).filter(b => b.period === period).map(b => b.invoiceNo);
   const max = nums.filter(x => String(x || '').startsWith(head)).reduce((a, x) => Math.max(a, Number(String(x).slice(head.length)) || 0), 0);
@@ -181,9 +205,13 @@ export function roomState(r) {
   if (r.kind === 'office' && !tenantOf(r.id)) return 'common';
   if (!tenantOf(r.id) && r.kind === 'room') return 'vac';
   if (isJoinedRoom(r.id)) { const main = db.get('rooms', tenantOf(r.id).room); if (main) return roomState(main); }
-  const b = db.all('bills').filter(x => x.room === r.id).sort((a, c) => c.period.localeCompare(a.period))[0];
-  const s = billState(b);
-  return s === 'late' ? 'late' : (s === 'due' || s === 'partial') ? 'due' : 'ok';
+  const ss = lastBills(r.id).map(billState);
+  return ss.includes('late') ? 'late' : ss.some(s => s === 'due' || s === 'partial') ? 'due' : 'ok';
+}
+// บิลของเดือนล่าสุดของห้อง: [ค่าเช่า, น้ำ-ไฟ] (ร่างน้ำ-ไฟที่ยังไม่ออกไม่นับ)
+export function lastBills(roomId) {
+  const list = db.all('bills').filter(x => x.room === roomId && !(isUtil(x) && x.status === 'draft')).sort((a, c) => c.period.localeCompare(a.period) || isUtil(a) - isUtil(c));
+  return list.filter(b => b.period === list[0].period);
 }
 export const ROOM_TXT = { ok: ['ไม่มีค้าง', 'ok', 's-ok'], due: ['รอชำระ', 'warn', 's-due'], late: ['ค้างชำระ', 'bad', 's-late'], vac: ['ห้องว่าง', 'idle', 's-vac'], common: ['ส่วนกลาง', 'idle', 's-vac'] };
 
@@ -229,14 +257,14 @@ export function meterSetup(t, roomId, period) {
   const out = { selfE: false, mx: [], tier: null, wPrev: undefined, ePrev: undefined };
   if (!t) return out;
   const C = t.contract || {}, names = t.meters || {}, num = v => (v === '' || v == null || isNaN(v) ? null : Number(v));
-  out.selfE = !!t.selfElec;
-  const prev = db.all('bills').filter(x => x.room === roomId && x.period < period && x.tenantId === t.id).sort((a, b) => b.period.localeCompare(a.period))[0];
+  const mt = tenantMeter(t); out.selfE = !mt.e;
+  const prev = db.all('bills').filter(x => x.room === roomId && x.period < period && x.tenantId === t.id && !x.noMeter).sort((a, b) => b.period.localeCompare(a.period))[0];
   const back = !out.selfE && t.elecBack && (!prev || prev.selfE || prev.eCur == null) ? t.elecBack : null;
   if (!prev && num(C.meterW) != null) out.wPrev = num(C.meterW);
   if (!out.selfE && back) out.ePrev = num(back.readings?.[0]);
   else if (!prev && !out.selfE && num(C.meterE) != null) out.ePrev = num(C.meterE);
   for (const k of ['w', 'e']) {
-    if (k === 'e' && out.selfE) continue;
+    if ((k === 'e' && out.selfE) || (k === 'w' && !mt.w)) continue;
     (names[k] || []).forEach((name, i) => {
       if (!i) return;
       let p = k === 'e' && back ? num(back.readings?.[i]) : prev?.mx?.find(m => m.k === k && m.i === i)?.cur ?? null;
@@ -244,7 +272,7 @@ export function meterSetup(t, roomId, period) {
       out.mx.push({ k, i, name, prev: p, cur: null });
     });
   }
-  if (C.kind === 'wh') {
+  if (C.kind === 'wh' && meterOn()) {   // ตารางขั้นต่ำมีในสัญญาเฉพาะแบบที่เปิดจดมิเตอร์ทั้งโครงการ (ข้อ 8) — เลือกจดเป็นรายผู้เช่าคิดหน่วย × อัตรา
     const et = String(C.eTable || '').split(/[,\s]+/).filter(Boolean).map(Number);
     out.tier = { wUnits: num(C.wMinUnits), wAmount: num(C.wMinAmount) ?? 0, eTable: et.length === 21 && et.every(n => !isNaN(n)) ? et : [] };
     if (out.tier.wUnits == null) out.tier.wUnits = '';

@@ -509,7 +509,7 @@ async function openContractWH(tIn = {}, done) {
             ${f('eRate', 'ค่าไฟ บาท/หน่วย (ตั้งแต่ 21 หน่วย)', 'f-blue', num)}
             ${f('eTable', 'ตารางค่าไฟ 0–20 หน่วย (บาท 21 ค่า คั่นด้วย ,)', 'f-blue').slice(0, -6)}<div class="auto" id="c-etab"></div></div></div>
         </div>
-        <p class="note" style="margin:6px 0 0">มีหลายมิเตอร์: ตอนออกบิลรวมหน่วยทุกมิเตอร์ของชนิดเดียวกันก่อน แล้วคิดตามขั้นต่ำ/ตารางของสัญญานี้</p></div>
+        <p class="note" style="margin:6px 0 0">มีหลายมิเตอร์: ตอนออกบิลคิดขั้นต่ำ/ตารางของสัญญานี้แยกทีละมิเตอร์ แล้วค่อยรวมเงิน</p></div>
       <div class="sec nl-only"><h4>✍️ 4. ผู้ลงนาม</h4>
         <div class="g2">
           ${f('lessorSigner', 'กรรมการผู้มีอำนาจลงนาม (ฝ่ายผู้ให้เช่า)', 'f-blue', '', true)}

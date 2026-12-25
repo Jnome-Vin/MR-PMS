@@ -454,6 +454,9 @@ async function openContractWH(tIn = {}, done) {
   const num = 'inputmode="decimal"';
   // จดมิเตอร์รายผู้เช่า (ใช้เมื่อค่าเริ่มต้นในตั้งค่าปิดอยู่) — ช่องเดียวกับ ผู้เช่า > แก้ไขข้อมูล
   const um = { ...M.tenantMeter(t), ...(({ water, elec }) => ({ water, elec }))(M.roomRates(db.get('rooms', t.room) || {}, t)) };
+  const OFF = !M.meterOn();   // ปิดทั้งโครงการ: หัวข้อ 3 (อัตราและมิเตอร์) แสดงเฉพาะชนิดที่เปิดสวิตช์
+  const syncUm = () => { C.umW = !!um.w; C.umE = !!um.e; };
+  if (OFF) { syncUm(); C.wRate = String(um.water ?? ''); C.eRate = String(um.elec ?? ''); }
   const title = () => `${isNew ? '🏭 ผู้เช่าใหม่ · ทำสัญญาเช่าคลังสินค้า' : '📝 สัญญาเช่าคลังสินค้า'} · คลัง ${esc(K.whRooms(C))}`;
   const box = openModal(`<style>${CSS}</style><h3 style="margin-bottom:6px" id="c-title">${title()}</h3>
     <div class="ctm"><div class="frm" id="cf">
@@ -487,19 +490,18 @@ async function openContractWH(tIn = {}, done) {
         </div></div>
       ${M.meterOn() ? '' : `<div class="sec" id="c-um"><h4>💧⚡ จดมิเตอร์น้ำ-ไฟ (ออกบิลแยกใบจากค่าเช่า)</h4>
         <p class="note" style="margin:0 0 8px">เปิด = จดมิเตอร์ทุกเดือนที่หน้า "จดมิเตอร์ / ออกบิล" · ปิด = ผู้เช่าชำระกับการประปา/การไฟฟ้าเอง</p>
-        ${[['w', '💧 น้ำประปา', 'ค่าน้ำ บาท/หน่วย', um.water], ['e', '⚡ ไฟฟ้า', 'ค่าไฟ บาท/หน่วย', um.elec]].map(([k, n, l, r]) => `<label class="wh-sw"><input type="checkbox" id="c-um${k}" ${um[k] ? 'checked' : ''}><i></i><span><b>จดมิเตอร์${n}</b></span></label>
-        <div id="c-ur${k}w" style="margin:0 0 10px" ${um[k] ? '' : 'hidden'}><label class="l">${l}</label><input class="f-blue" id="c-ur${k}" value="${esc(r)}" ${num}></div>`).join('')}
-        <p class="note nl-only" id="c-umwarn" style="margin:0;color:var(--bad)">⚠️ ข้อความสัญญาข้อ 8.1 ยังระบุว่าผู้เช่าชำระค่าน้ำ-ไฟเอง ควรให้ผู้รู้กฎหมายปรับก่อนพิมพ์</p></div>
-      <div class="sec nl-only"><h4>💧⚡ 3. ค่าน้ำ ค่าไฟ (ข้อ 8)</h4><p class="note" style="margin:0">ผู้เช่าชำระค่าน้ำประปาและค่าไฟฟ้ากับการประปา/การไฟฟ้าเอง และนำสำเนาใบเสร็จมามอบทุกเดือน (ข้อ 8.1)</p>${f('utilFine', 'ค่าปรับต่อวัน หากค้างชำระค่าน้ำ/ไฟ (บาท)', 'f-red', num)}</div>`}
-      <div class="sec nl-only" ${M.meterOn() ? '' : 'data-off="1"'}><h4>💧⚡ 3. ค่าน้ำ ค่าไฟ และมิเตอร์ (ข้อ 8)</h4>
-        <label class="wh-sw"><input type="checkbox" id="c-self" ${C.selfElec ? 'checked' : ''}><i></i><span><b>ผู้เช่าขอไฟฟ้าจากการไฟฟ้าเอง</b><br><span class="note">ไม่คิดค่าไฟในบิล · ไม่มีช่องจดมิเตอร์ไฟ · ข้อ 8.2 เปลี่ยนเป็นเงื่อนไขโอนมิเตอร์คืนก่อนรับเงินประกัน</span></span></label>
+        ${[['w', '💧 น้ำประปา'], ['e', '⚡ ไฟฟ้า']].map(([k, n]) => `<label class="wh-sw"><input type="checkbox" id="c-um${k}" ${um[k] ? 'checked' : ''}><i></i><span><b>จดมิเตอร์${n}</b></span></label>`).join('')}
+        <p class="note" id="c-umwarn" style="margin:0"></p></div>
+      <div class="sec" id="c-direct"><h4>💧⚡ 3. ส่วนที่ผู้เช่าชำระเอง (ข้อ 8)</h4><p class="note" style="margin:0">ผู้เช่าชำระ<span id="c-dirt"></span>เอง และนำสำเนาใบเสร็จมามอบทุกเดือน</p>${f('utilFine', 'ค่าปรับต่อวัน หากค้างชำระค่าน้ำ/ไฟ (บาท)', 'f-red', num)}</div>`}
+      <div class="sec" id="c-rates"><h4>💧⚡ 3. อัตราค่าน้ำ ค่าไฟ และมิเตอร์ (ข้อ 8)</h4>
+        <label class="wh-sw" ${OFF ? 'style="display:none"' : ''}><input type="checkbox" id="c-self" ${C.selfElec ? 'checked' : ''}><i></i><span><b>ผู้เช่าขอไฟฟ้าจากการไฟฟ้าเอง</b><br><span class="note">ไม่คิดค่าไฟในบิล · ไม่มีช่องจดมิเตอร์ไฟ · ข้อ 8.2 เปลี่ยนเป็นเงื่อนไขโอนมิเตอร์คืนก่อนรับเงินประกัน</span></span></label>
         <div id="c-back" class="wh-back" hidden><b>🔁 รับโอนมิเตอร์ไฟฟ้าคืน</b> <span class="note">— ปิดสวิตช์ในสัญญาที่ผู้เช่าเคยขอไฟฟ้าเอง ต้องกรอกวันที่และเลขมิเตอร์ ณ วันรับโอน · บิลถัดไปคิดค่าไฟจากเลขนี้</span>
           <div class="g2"><div><label class="l">วันที่รับโอน *</label><input class="f-orange" type="date" id="c-backdate" value="${esc(C.elecBack?.date || '')}"></div><div id="c-backrd"></div></div></div>
         <div class="g2">
-          <div><h5 class="wh-h">💧 น้ำประปา</h5>
+          <div id="c-wbox"><h5 class="wh-h">💧 น้ำประปา</h5>
             <label class="l">จำนวนมิเตอร์น้ำ (มาตร)</label><div class="wh-cnt"><button type="button" class="btn sm" data-cnt="w:-1">−</button><b id="c-nW">1</b><button type="button" class="btn sm" data-cnt="w:1">+</button></div>
             <div id="c-mw"></div>
-            ${f('wRate', 'ค่าน้ำ บาท/หน่วย (เกินขั้นต่ำ)', 'f-blue', num)}${f('wMinUnits', 'ค่าน้ำขั้นต่ำ: 0 ถึง (หน่วย)', 'f-blue', 'inputmode="numeric"')}
+            ${f('wRate', 'ค่าน้ำ บาท/หน่วย (เฉพาะหน่วยที่เกินขั้นต่ำ)', 'f-blue', num)}${f('wMinUnits', 'ค่าน้ำขั้นต่ำ: 0 ถึง (หน่วย)', 'f-blue', 'inputmode="numeric"')}
             ${f('wMinAmount', 'ค่าน้ำเหมาจ่ายขั้นต่ำ (บาท)', 'f-blue', num)}</div>
           <div id="c-ebox"><h5 class="wh-h">⚡ ไฟฟ้า</h5>
             <label class="l">จำนวนมิเตอร์ไฟฟ้า (มาตร)</label><div class="wh-cnt"><button type="button" class="btn sm" data-cnt="e:-1">−</button><b id="c-nE">1</b><button type="button" class="btn sm" data-cnt="e:1">+</button></div>
@@ -543,7 +545,14 @@ async function openContractWH(tIn = {}, done) {
     box.querySelectorAll('.px-only').forEach(d => d.hidden = !C.proxy);
     box.querySelectorAll('.nl-only').forEach(d => d.hidden = !!C.legacy || d.dataset.off === '1');
     box.querySelectorAll('.lg-only').forEach(d => d.hidden = !C.legacy);
-    if (q('#c-umwarn')) q('#c-umwarn').hidden = !!C.legacy || !(um.w || um.e);
+    q('#c-rates').hidden = OFF ? !(um.w || um.e) : !!C.legacy;
+    q('#c-wbox').hidden = OFF && !um.w; q('#c-ebox').hidden = OFF && !um.e;
+    if (OFF) {
+      q('#c-direct').hidden = !!C.legacy || (um.w && um.e);
+      q('#c-dirt').textContent = um.w ? 'ค่าไฟฟ้ากับการไฟฟ้า' : um.e ? 'ค่าน้ำประปากับการประปา' : 'ค่าน้ำประปาและค่าไฟฟ้ากับการประปา/การไฟฟ้า';
+      q('#c-umwarn').hidden = !(um.w || um.e);
+      q('#c-umwarn').textContent = C.legacy ? '⚠️ ใช้สัญญาเดิม: อัตราในหัวข้อ 3 ใช้คิดบิลเท่านั้น ไม่ได้พิมพ์ลงสัญญา ตรวจให้ตรงกับสัญญาเดิม' : 'อัตราในหัวข้อ 3 พิมพ์ลงสัญญาข้อ 8 และใช้คิดบิล';
+    }
     const cw = q('#c-certw'); if (cw) { cw.textContent = !C.certDate ? 'ต้องออกไม่เกิน 6 เดือนก่อนวันทำสัญญา' : certTooOld(C) ? '⛔ หนังสือรับรองออกเกิน 6 เดือนแล้ว — ขอฉบับใหม่จากผู้เช่า' : '✅ ไม่เกิน 6 เดือน'; cw.style.color = certTooOld(C) ? '#dc2626' : ''; }
     const tot = K.total(C); q('#c-total').value = `${tot.toLocaleString('en-US')} บาท (${bahtText(tot)})`;
     q('#c-words').textContent = Number(C.rent) ? bahtText(C.rent) : '';
@@ -568,7 +577,7 @@ async function openContractWH(tIn = {}, done) {
     const key = k + (fld === 'name' ? 'Names' : 'Starts'), arr = [...(C[key] || [])]; arr[i] = v; C[key] = arr;
   };
   const paintElec = () => {
-    q('#c-ebox').classList.toggle('off', !!C.selfElec);
+    q('#c-ebox').classList.toggle('off', !OFF && !!C.selfElec);
     const back = wasSelf && !C.selfElec; q('#c-back').hidden = !back;
     if (back) {
       if (!C.elecBack) C.elecBack = { date: new Date().toISOString().slice(0, 10), readings: [] };
@@ -619,8 +628,7 @@ async function openContractWH(tIn = {}, done) {
     C[key] = Math.min(6, Math.max(1, K.meterCount(C, k) + Number(d))); dirty = true; meterRows(k); if (k === 'e') paintElec(); calc();
   });
   if (q('#c-um')) for (const k of ['w', 'e']) {
-    q('#c-um' + k).onchange = e => { um[k] = e.target.checked; q(`#c-ur${k}w`).hidden = !um[k]; dirty = true; calc(); };
-    q('#c-ur' + k).oninput = () => { dirty = true; };
+    q('#c-um' + k).onchange = e => { um[k] = e.target.checked; syncUm(); dirty = true; calc(); };
   }
   q('#c-self').onchange = e => { C.selfElec = e.target.checked; if (C.selfElec) C.elecBack = null; dirty = true; paintElec(); calc(); };
   q('#cf').addEventListener('input', e => {
@@ -683,8 +691,13 @@ async function openContractWH(tIn = {}, done) {
       const rd = C.elecBack?.readings || [];
       if (!C.elecBack?.date || K.meterList(C, 'e').some((_, i) => String(rd[i] ?? '').trim() === '' || isNaN(rd[i]))) { q('#c-err').textContent = 'กรุณากรอกวันที่รับโอนและเลขมิเตอร์ไฟฟ้า ณ วันรับโอนให้ครบ'; q('#c-back').scrollIntoView({ block: 'center' }); return false; }
     }
-    const umRate = k => String(q('#c-ur' + k).value).replace(/,/g, '').trim();
-    if (q('#c-um')) for (const k of ['w', 'e']) if (um[k] && !(Number(umRate(k)) > 0)) { q('#c-err').textContent = `กรุณากรอกอัตรา${k === 'w' ? 'ค่าน้ำ' : 'ค่าไฟ'} บาท/หน่วย`; q('#c-ur' + k).focus(); return false; }
+    const numOf = k => String(C[k] ?? '').replace(/,/g, '').trim(), umRate = k => numOf(k + 'Rate'), bad = (k, msg) => { q('#c-err').textContent = msg; inp(k)?.focus(); return false; };
+    if (OFF) {
+      for (const k of ['w', 'e']) if (um[k] && !(Number(umRate(k)) > 0)) return bad(k + 'Rate', `กรุณากรอกอัตรา${k === 'w' ? 'ค่าน้ำ' : 'ค่าไฟ'} บาท/หน่วย`);
+      if (um.w) for (const k of ['wMinUnits', 'wMinAmount']) { if (numOf(k) === '' || !(Number(numOf(k)) >= 0)) return bad(k, 'กรุณากรอกค่าน้ำขั้นต่ำ (หน่วย และ บาท) เป็นตัวเลข'); C[k] = numOf(k); }
+      const et = String(C.eTable || '').split(/[,\s]+/).filter(Boolean);
+      if (um.e && (et.length !== 21 || et.some(x => isNaN(x)))) return bad('eTable', 'ตารางค่าไฟต้องมีตัวเลข 21 ค่า (0 ถึง 20 หน่วย)');
+    }
     const rec = { ...db.get('tenants', t.id) || t, room: C.room, extraRooms: [...C.extraRooms] };
     Object.assign(rec, { name: C.tenantName.trim(), phone: String(C.phone).trim(), address: String(C.tenantAddress || '').trim(),
       taxId: C.tenantType !== 'person' ? String(C.tenantTaxId).trim() : '', idNo: C.tenantType === 'person' ? String(C.tenantTaxId).trim() : (rec.idNo || ''),

@@ -41,7 +41,8 @@ function utilFor(r, ex) {
   const pm = M.prevMeters(r.id, period), rt = M.roomRates(r, t);   // อัตราน้ำ/ไฟตามสัญญาผู้เช่า
   const ms = M.meterSetup(t, r.id, period);   // มิเตอร์เพิ่ม · ไฟฟ้าเอง · อัตราตามสัญญาเช่าคลัง
   const wPrev = !mt.w ? null : ms.wPrev !== undefined ? ms.wPrev : pm.w, ePrev = ms.selfE ? null : ms.ePrev !== undefined ? ms.ePrev : pm.e;
-  if (ex && (ex.tenantId || '') === (t?.id || '')) return { ...ex, noW: !mt.w, selfE: ms.selfE, wPrev: ex.wPrev ?? wPrev, ePrev: ex.ePrev ?? ePrev };
+  if (ex && (ex.tenantId || '') === (t?.id || '')) return { ...ex, noW: !mt.w, selfE: ms.selfE, wRate: rt.water, eRate: rt.elec, tier: ms.tier,   // ร่าง: ใช้อัตราและตารางตามสัญญาล่าสุดเสมอ (บิลที่ออกแล้วไม่เปลี่ยน)
+    wPrev: ex.wPrev ?? wPrev, ePrev: ex.ePrev ?? ePrev };
   return { id: M.billId(period, r.id, 'util'), kind: 'util', period, room: r.id, tenantId: t?.id || '', tenantName: t?.name || r.label || '', lang: t?.lang || 'th', rent: 0,
     ...(mt.w ? {} : { noW: true }), wPrev, wCur: null, wRate: rt.water, ePrev, eCur: null, eRate: rt.elec,
     ...(ms.selfE ? { selfE: true } : {}), ...(ms.mx.length ? { mx: ms.mx } : {}), ...(ms.tier ? { tier: ms.tier } : {}),

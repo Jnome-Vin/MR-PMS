@@ -56,7 +56,7 @@ export function openTenantForm(t, done) {
         <div class="note">ติ๊ก = จดมิเตอร์และออกบิลค่าน้ำ-ค่าไฟแยกใบจากค่าเช่า · ไม่ติ๊ก = ผู้เช่าชำระกับการประปา/การไฟฟ้าเอง</div>
         <div class="rate-row"><label for="t-mw" style="width:190px"><input type="checkbox" id="t-mw" ${M.tenantMeter(t).w ? 'checked' : ''} style="width:auto!important"> 💧 จดมิเตอร์น้ำประปา</label><input id="t-wrate" type="number" min="0" step="0.5" value="${defRates(t).water}"><span>บาท/หน่วย</span><span class="note" id="t-wdef"></span></div>
         <div class="rate-row"><label for="t-me" style="width:190px"><input type="checkbox" id="t-me" ${M.tenantMeter(t).e ? 'checked' : ''} style="width:auto!important"> ⚡ จดมิเตอร์ไฟฟ้า</label><input id="t-erate" type="number" min="0" step="0.5" value="${defRates(t).elec}"><span>บาท/หน่วย</span><span class="note" id="t-edef"></span></div>
-        ${M.rates().minOn ? `<div class="note">ใช้น้อยกว่าขั้นต่ำ คิดขั้นต่ำ น้ำ ${M.minUnits('w')} หน่วย ไฟ ${M.minUnits('e')} หน่วย × อัตรานี้</div>` : ''}</div>
+        ${SITE.kind === 'warehouse' ? '<div class="note">ค่าน้ำเหมาจ่ายขั้นต่ำและตารางค่าไฟ 0–20 หน่วย ตั้งในหน้า "ทำสัญญา" ข้อ 3 (บิลคิดตามนั้น)</div>' : M.rates().minOn ? `<div class="note">ใช้น้อยกว่าขั้นต่ำ คิดขั้นต่ำ น้ำ ${M.minUnits('w')} หน่วย ไฟ ${M.minUnits('e')} หน่วย × อัตรานี้</div>` : ''}</div>
       <label>เงินประกัน</label><input id="t-dep" type="number" min="0" step="100" value="${Number(t.deposit) || 0}">
       <label>ค่าเช่าล่วงหน้า</label><input id="t-adv" type="number" min="0" step="100" value="${Number(t.rentAdvance) || 0}">
       <label>ค่าเช่าตู้เย็น/เดือน</label><input id="t-fridge" type="number" min="0" step="50" value="${Number(t.fridge) || 0}">
@@ -294,10 +294,10 @@ export async function moveOut(t, done) {
     box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { items.splice(+b.dataset.rm, 1); if (!items.length) items.push({ name: '', amount: '' }); drawItems(); calc(); });
   };
   const doc = () => {
-    const c = M.calcBill({ room: t.room, period: '0000-00', wPrev: n('mo-wp'), wCur: n('mo-wc'), wRate: rt.water, ePrev: n('mo-ep'), eCur: n('mo-ec'), eRate: rt.elec });
+    const c = M.calcBill({ room: t.room, period: '0000-00', wPrev: n('mo-wp'), wCur: n('mo-wc'), wRate: rt.water, ePrev: n('mo-ep'), eCur: n('mo-ec'), eRate: rt.elec, tier: M.meterSetup(t, t.room, '9999-12').tier, noW: !mt.w, selfE: !mt.e });
     const ded = items.filter(o => o.name || Number(o.amount)).map(o => ({ name: o.name.trim(), amount: Number(o.amount) || 0 }));
     const deposit = n('mo-dep') || 0, totalDed = c.water + c.elec + ded.reduce((a, o) => a + o.amount, 0);
-    return { date: v('mo-date'), deposit, wPrev: n('mo-wp'), wCur: n('mo-wc'), wu: c.wu, wRate: rt.water, water: c.water, wMin: c.wMin ? c.wBilled : null,
+    return { date: v('mo-date'), deposit, wPrev: n('mo-wp'), wCur: n('mo-wc'), wu: c.wu, wRate: rt.water, water: c.water, wMin: c.wMin ? c.wBilled : null, wTier: c.wTier, wOver: c.wOver, wFlat: c.wOver ? Math.round((c.water - c.wOver * rt.water) * 100) / 100 : null, eTier: c.eTier,
       ePrev: n('mo-ep'), eCur: n('mo-ec'), eu: c.eu, eRate: rt.elec, elec: c.elec, eMin: c.eMin ? c.eBilled : null, items: ded, totalDed, refund: Math.round((deposit - totalDed) * 100) / 100,
       refundMethod: how, ...(how === 'transfer' ? { bank: v('mo-bank').trim(), acctNo: v('mo-acctno').trim(), acctName: v('mo-acctname').trim() } : {}) };
   };

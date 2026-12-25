@@ -93,9 +93,10 @@ const unitsOf = (b, k) => {
   for (const m of (b.mx || []).filter(m => m.k === k)) u = u == null || m.cur == null || m.prev == null ? null : u + (m.cur - m.prev);
   return u;
 };
-// อัตราตามสัญญาเช่าคลัง (b.tier): น้ำ 0–wUnits หน่วยเหมาจ่าย wAmount · ไฟ 0–20 หน่วยตามตาราง eTable (21 ค่า) · เกินจากนั้นคิดหน่วย × อัตรา
-function tierW(units, rate, t) { return units <= Number(t.wUnits) ? { amount: Number(t.wAmount) || 0, billed: units, min: false, tier: true } : { amount: units * rate, billed: units, min: false }; }
-function tierE(units, rate, t) { return units >= 0 && units < t.eTable.length ? { amount: Number(t.eTable[units]) || 0, billed: units, min: false, tier: true } : { amount: units * rate, billed: units, min: false }; }
+// อัตราตามสัญญาเช่าคลัง (b.tier): น้ำ 0–wUnits หน่วยเหมาจ่าย wAmount · เกินจากนั้น = เหมาจ่าย + เฉพาะหน่วยที่เกิน × อัตรา (11 หน่วย = 160 + 17 = 177 เจ้าของยืนยัน 25 ธ.ค. 2569) · ไฟ 0–20 หน่วยตามตาราง eTable (21 ค่า) · ตั้งแต่ 21 คิดทุกหน่วย × อัตรา
+function tierW(units, rate, t) { return units >= 0 && units <= Number(t.wUnits) ? { amount: Number(t.wAmount) || 0, billed: units, min: false, tier: true }
+  : units > 0 ? { amount: (Number(t.wAmount) || 0) + (units - Number(t.wUnits)) * rate, billed: units, min: false, tier: true, over: units - Number(t.wUnits) } : { amount: units * rate, billed: units, min: false }; }
+function tierE(units, rate, t) { return units >= 0 && units < t.eTable.length ? { amount: Number(t.eTable[Math.floor(units)]) || 0, billed: units, min: false, tier: true } : { amount: units * rate, billed: units, min: false }; }
 export function calcBill(b) {
   const r = rates(), room = db.get('rooms', b.room);
   const wu = b.noMeter || b.noW ? null : unitsOf(b, 'w');   // noMeter = บิลที่ออกตอนปิดการจดมิเตอร์ ไม่มีค่าน้ำ/ไฟ
@@ -112,10 +113,11 @@ export function calcBill(b) {
   const total = round((Number(b.rent) || 0) + water + elec + (Number(b.fridge) || 0) + (Number(b.parking) || 0) + (Number(b.phone) || 0) + other);
   const paid = round((b.payments || []).reduce((a, p) => a + (Number(p.amount) || 0) + (Number(p.wht) || 0), 0));   // ภาษีหัก ณ ที่จ่ายถือเป็นยอดที่ชำระแล้ว
   return { wu, eu, water: round(water), elec: round(elec), items, other, total, paid, balance: round(total - paid), ready: !!b.noMeter || ((wu != null || !!b.noW) && (eu != null || !!b.selfE)),
-    wMin: !legacyW && wx.min, eMin: !legacyE && ex.min, wBilled: wx.billed, eBilled: ex.billed, wTier: !!wx.tier, eTier: !!ex.tier };
+    wMin: !legacyW && wx.min, eMin: !legacyE && ex.min, wBilled: wx.billed, eBilled: ex.billed, wTier: !!wx.tier, wOver: wx.over || 0, eTier: !!ex.tier };
 }
 const round = n => Math.round(n * 100) / 100;
 
+export const overTxt = (flat, over, rate) => ` เหมาจ่าย ${flat} + เกิน ${over} หน่วย × ${rate}`;
 // บรรทัดในบิล (ใช้ทั้งพิมพ์ จอ และ LINE)
 export function billLines(b, lang = langOf(b)) {
   const c = calcBill(b), en = lang === 'en', L = [];
@@ -126,7 +128,7 @@ export function billLines(b, lang = langOf(b)) {
   // บิลรวมหลายคลัง (b.rooms): ใส่เลขคลังหน้าเลขมิเตอร์ เช่น 288 ( 1200 - 1208 ) + 288/1 ( 3410 - 3425 )
   const tag = n => b.rooms?.length > 1 && n ? `${n} ` : '';
   const segs = (k, p, cur) => [[p, cur, b.rooms?.[0]], ...(b.mx || []).filter(m => m.k === k).map(m => [m.prev, m.cur, m.name])].map(([x, y, n]) => `${tag(n)}( ${x} - ${y} )`).join(' + ');
-  const tierTxt = k => en ? ' (contract rate)' : k === 'w' ? ' เหมาจ่ายขั้นต่ำ' : ' ตามตารางขั้นต่ำ';
+  const tierTxt = k => en ? (k === 'w' && c.wOver ? ` flat ${b.tier.wAmount} + ${c.wOver} × ${b.wRate}` : ' (contract rate)') : k === 'w' ? (c.wOver ? overTxt(b.tier.wAmount, c.wOver, b.wRate) : ' เหมาจ่ายขั้นต่ำ') : ' ตามตารางขั้นต่ำ';
   if (c.eu != null) L.push({ label: en ? 'Electricity' : 'ค่าไฟฟ้า', sub: `${segs('e', b.ePrev, b.eCur)}${c.eTier ? tierTxt('e') : c.eMin ? minTxt : ''}`, qty: c.eMin ? c.eBilled : c.eu, price: c.eTier ? null : b.eRate, amount: c.elec });
   if (c.wu != null) L.push({ label: en ? 'Water' : 'ค่าน้ำประปา', sub: `${segs('w', b.wPrev, b.wCur)}${c.wTier ? tierTxt('w') : c.wMin ? minTxt : ''}`, qty: c.wMin ? c.wBilled : c.wu, price: c.wTier ? null : b.wRate, amount: c.water });
   if (b.fridge) L.push({ label: en ? 'Refrigerator' : 'ค่าเช่าตู้เย็น', amount: b.fridge });
@@ -272,7 +274,7 @@ export function meterSetup(t, roomId, period) {
       out.mx.push({ k, i, name, prev: p, cur: null });
     });
   }
-  if (C.kind === 'wh' && meterOn()) {   // ตารางขั้นต่ำมีในสัญญาเฉพาะแบบที่เปิดจดมิเตอร์ทั้งโครงการ (ข้อ 8) — เลือกจดเป็นรายผู้เช่าคิดหน่วย × อัตรา
+  if (C.kind === 'wh' && (mt.w || mt.e)) {   // ผู้เช่าที่จดมิเตอร์ (ทั้งโครงการหรือรายผู้เช่า) คิดตามขั้นต่ำ/ตารางในสัญญาข้อ 8 ให้ตรงกับข้อความในสัญญา
     const et = String(C.eTable || '').split(/[,\s]+/).filter(Boolean).map(Number);
     out.tier = { wUnits: num(C.wMinUnits), wAmount: num(C.wMinAmount) ?? 0, eTable: et.length === 21 && et.every(n => !isNaN(n)) ? et : [] };
     if (out.tier.wUnits == null) out.tier.wUnits = '';

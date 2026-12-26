@@ -595,7 +595,7 @@ export default {
       const nm0 = k => multi && (k === 'w' ? mxW : mxE).length ? `<div class="note" style="font-size:11px">${esc((db.get('tenants', b.tenantId)?.meters?.[k] || [])[0] || '')}</div>` : '';
       return `<tr data-room="${b.room}" data-kind="${M.isUtil(b) ? 'util' : 'rent'}" data-r="${esc(b.id)}" class="${odd(b) ? 'warnrow' : ''}" ${b.room === focusRoom ? 'style="outline:2px solid var(--brand)"' : ''}>
       <td><b>${b.room}</b></td><td>${esc(b.tenantName)}</td>${mOn ? `<td style="white-space:nowrap">${M.isUtil(b) ? `${b.noW ? '' : '💧'}${b.selfE ? '' : '⚡'} ${M.utilName(b)}` : b.noMeter ? 'ค่าเช่า' : 'ค่าเช่า + น้ำ-ไฟ (ใบเดียว)'}</td>` : ''}
-      ${b.noMeter ? (mOn ? '<td colspan="6" class="note" style="text-align:center">–</td>' : '') : `${b.noW ? '<td colspan="3" style="text-align:center"><span class="pill idle">💧 ไม่จดมิเตอร์น้ำ</span><span data-wu hidden></span></td>' : `<td class="n">${inp('wPrev', b.wPrev)}${nm0('w')}</td>
+      ${b.noMeter ? (mOn ? '<td colspan="6" class="note" style="text-align:center">–</td>' : '') : `${b.noW ? `<td colspan="3" style="text-align:center"><span class="pill idle">💧 ${db.get('tenants', b.tenantId)?.selfWater ? 'ขอน้ำประปาเอง' : 'ไม่จดมิเตอร์น้ำ'}</span><span data-wu hidden></span></td>` : `<td class="n">${inp('wPrev', b.wPrev)}${nm0('w')}</td>
       <td class="n">${inp('wCur', b.wCur, true)}</td><td class="n" data-wu>${c.wu ?? '-'}${mxW.length ? '<div class="note" style="font-size:11px">รวม</div>' : ''}</td>`}
       ${b.selfE ? `<td colspan="3" style="text-align:center"><span class="pill idle" title="ผู้เช่าชำระค่าไฟกับการไฟฟ้าเอง">⚡ ไม่จดมิเตอร์ไฟ</span><span data-eu hidden></span></td>`
         : `<td class="n">${inp('ePrev', b.ePrev)}${nm0('e')}</td>

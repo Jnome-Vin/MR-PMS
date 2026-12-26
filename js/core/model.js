@@ -10,7 +10,7 @@ export const rates = () => ({ water: 15, elec: 6, dueDay: 5, parkingFee: 300, fr
 // จดมิเตอร์น้ำ/ไฟและเก็บค่าน้ำค่าไฟในบิลหรือไม่ (ตั้งค่า > อัตราค่าบริการ) — ปิด = ผู้เช่าชำระกับการไฟฟ้า/ประปาเอง บิลมีแต่ค่าเช่าและรายการอื่น
 export const meterOn = () => rates().meterOn !== false;
 // จดมิเตอร์เป็นรายผู้เช่า: t.utilW / t.utilE (ติ๊กในหน้าผู้เช่า) · ยังไม่เคยเลือก = ใช้ค่าเริ่มต้นใน ตั้งค่า > อัตราค่าบริการ
-export const tenantMeter = t => ({ w: t?.utilW ?? meterOn(), e: t?.utilE ?? (meterOn() && !t?.selfElec) });
+export const tenantMeter = t => ({ w: t?.utilW ?? (meterOn() && !t?.selfWater), e: t?.utilE ?? (meterOn() && !t?.selfElec) });
 export const anyMeter = () => meterOn() || db.all('tenants').some(t => t.active && (tenantMeter(t).w || tenantMeter(t).e));
 // ชนิดบิล: 'rent' = ค่าเช่าและรายการอื่น · 'util' = ค่าน้ำ-ค่าไฟ (คนละใบ เลขที่ชุด U / ใบเสร็จ UR) · ไม่มี kind = บิลเดิมก่อนแยกใบ (หน้าตาเอกสารคงเดิม)
 export const isUtil = b => b?.kind === 'util';
@@ -281,15 +281,18 @@ export function meterSetup(t, roomId, period) {
   const C = t.contract || {}, names = t.meters || {}, num = v => (v === '' || v == null || isNaN(v) ? null : Number(v));
   const mt = tenantMeter(t); out.selfE = !mt.e;
   const prev = db.all('bills').filter(x => x.room === roomId && x.period < period && x.tenantId === t.id && !x.noMeter).sort((a, b) => b.period.localeCompare(a.period))[0];
+  const backW = mt.w && t.waterBack && (!prev || prev.noW || prev.wCur == null) ? t.waterBack : null;   // รับโอนมิเตอร์น้ำคืน (แบบเดียวกับไฟ)
   const back = !out.selfE && t.elecBack && (!prev || prev.selfE || prev.eCur == null) ? t.elecBack : null;
-  if (!prev && num(C.meterW) != null) out.wPrev = num(C.meterW);
+  if (backW) out.wPrev = num(backW.readings?.[0]);
+  else if (!prev && num(C.meterW) != null) out.wPrev = num(C.meterW);
   if (!out.selfE && back) out.ePrev = num(back.readings?.[0]);
   else if (!prev && !out.selfE && num(C.meterE) != null) out.ePrev = num(C.meterE);
   for (const k of ['w', 'e']) {
     if ((k === 'e' && out.selfE) || (k === 'w' && !mt.w)) continue;
     (names[k] || []).forEach((name, i) => {
       if (!i) return;
-      let p = k === 'e' && back ? num(back.readings?.[i]) : prev?.mx?.find(m => m.k === k && m.i === i)?.cur ?? null;
+      const bk = k === 'e' ? back : backW;
+      let p = bk ? num(bk.readings?.[i]) : prev?.mx?.find(m => m.k === k && m.i === i)?.cur ?? null;
       if (p == null) p = num((C[k + 'Starts'] || [])[i]);
       out.mx.push({ k, i, name, prev: p, cur: null });
     });

@@ -78,7 +78,7 @@ function popupHtml(id) {
       ${row('เนื้อที่', area ? `${fmt0(area)} ตร.ม.` : '')}
       ${c ? row('เริ่มเช่า', thDate(c.start)) + row('สิ้นสุดสัญญา', `<span class="${x?.soon ? 'blink-red' : ''}">${thDate(c.end)}</span> <span class="note ${x?.soon ? 'blink-red' : ''}">(${esc(x?.label || '')})</span>`) : ''}
       ${c ? row('เงินประกัน', `ความเสียหาย ฿${fmt0(dep)} + ทำความสะอาด ฿${fmt0(cln)}${key ? ` + กุญแจ ฿${fmt0(key)}` : ''} = <b>฿${fmt0(dep + cln + key)}</b>`) : ''}
-      ${row('มิเตอร์น้ำ', M.tenantMeter(t).w ? mt('w') : '<span class="pill idle">ไม่จด — ผู้เช่าชำระเอง</span>')}${row('ไฟฟ้า', !M.tenantMeter(t).e && !t.selfElec ? '<span class="pill idle">ไม่จด — ผู้เช่าชำระเอง</span>' : t.selfElec && !M.tenantMeter(t).e ? '<span class="pill idle">⚡ ผู้เช่าขอไฟฟ้าจากการไฟฟ้าเอง</span>' : mt('e'))}
+      ${row('น้ำประปา', M.tenantMeter(t).w ? mt('w') : t.selfWater ? '<span class="pill idle">💧 ผู้เช่าขอน้ำประปาจากการประปาเอง</span>' : '<span class="pill idle">ไม่จด — ผู้เช่าชำระเอง</span>')}${row('ไฟฟ้า', !M.tenantMeter(t).e && !t.selfElec ? '<span class="pill idle">ไม่จด — ผู้เช่าชำระเอง</span>' : t.selfElec && !M.tenantMeter(t).e ? '<span class="pill idle">⚡ ผู้เช่าขอไฟฟ้าจากการไฟฟ้าเอง</span>' : mt('e'))}
     </dl></div>`;
     html = html.replace('<dl>', block + '<dl>');
   }
